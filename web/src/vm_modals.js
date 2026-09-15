@@ -2293,8 +2293,13 @@
                                         <Icons.BarChart className="w-3.5 h-3.5" /> {t('performanceMetrics')}
                                     </button>
                                 )}
+                                {acts && isHypervSource && onHypervMigrate && (
+                                    <button onClick={() => { onHypervMigrate(vm); setShowActionsMenu(false); }} className="w-full text-left px-3 py-1.5 text-[13px] flex items-center gap-2" style={{color: 'var(--corp-text-secondary)'}}>
+                                        <Icons.FolderInput className="w-3.5 h-3.5" /> {t('hvMigrateToProxmox') || 'Migrate to Proxmox'}
+                                    </button>
+                                )}
                                 {acts && (<>
-                                <button onClick={() => { onMigrate(vm); setShowActionsMenu(false); }} className="w-full text-left px-3 py-1.5 text-[13px] flex items-center gap-2" style={{color: 'var(--corp-text-secondary)'}}>
+                                <button onClick={() => { onMigrate(vm); setShowActionsMenu(false); }} style={{color: 'var(--corp-text-secondary)', display: isHypervSource ? 'none' : undefined}} className="w-full text-left px-3 py-1.5 text-[13px] flex items-center gap-2">
                                     <Icons.ArrowRight className="w-3.5 h-3.5" /> {t('migrate')}
                                 </button>
                                 {showCrossCluster && (
@@ -2302,7 +2307,7 @@
                                         <Icons.Globe className="w-3.5 h-3.5" /> {t('crossClusterMigrate')}
                                     </button>
                                 )}
-                                <button onClick={() => { onClone(vm); setShowActionsMenu(false); }} className="w-full text-left px-3 py-1.5 text-[13px] flex items-center gap-2" style={{color: 'var(--corp-text-secondary)'}}>
+                                <button onClick={() => { onClone(vm); setShowActionsMenu(false); }} style={{color: 'var(--corp-text-secondary)', display: isHypervSource ? 'none' : undefined}} className="w-full text-left px-3 py-1.5 text-[13px] flex items-center gap-2">
                                     <Icons.Copy className="w-3.5 h-3.5" /> {t('clone')}
                                 </button>
                                 {isRunning && isQemu && (
@@ -2333,7 +2338,7 @@
                                 )}
                                 {acts && (<>
                                 <div className="my-1" style={{borderTop: '1px solid var(--corp-border-medium)'}}></div>
-                                <button onClick={() => { onDelete(vm); setShowActionsMenu(false); }} className="w-full text-left px-3 py-1.5 text-[13px] flex items-center gap-2" style={{color: '#f54f47'}}>
+                                <button onClick={() => { onDelete(vm); setShowActionsMenu(false); }} className="w-full text-left px-3 py-1.5 text-[13px] flex items-center gap-2" style={{color: '#f54f47', display: isHypervSource ? 'none' : undefined}}>
                                     <Icons.Trash className="w-3.5 h-3.5" /> {t('delete')}
                                 </button>
                                 </>)}
