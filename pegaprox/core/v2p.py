@@ -3692,7 +3692,7 @@ _VIRTIO_SCRIPT_FAILURES = (
 )
 
 
-def _inject_virtio_drivers(pve_mgr, task, node_exec=None):
+def _inject_virtio_drivers(pve_mgr, task, node_exec=None, clear_hibernation_only=False):
     """Offline-inject VirtIO drivers into the boot disk's Windows install.
 
     Touches only the first attached disk (assumed boot). Returns True on success.
@@ -3707,8 +3707,16 @@ def _inject_virtio_drivers(pve_mgr, task, node_exec=None):
     A caller that already holds a working connection passes it here rather than leaving
     the injection to fail silently. Default unchanged, so the VMware direction is
     untouched.
+
+    `clear_hibernation_only` runs the first half alone: resolve the disk, find the Windows
+    volume, ntfsfix it and mount with `remove_hiberfile`, then stop. That is what clears a
+    Fast Startup hybrid shutdown, and it is needed on any import that changes the platform
+    under the guest — not only on one that also installs drivers. Without it a guest that
+    shut down hybrid resumes its saved kernel session on hardware that is not the hardware
+    it was saved on. The driver half needs virtio-win.iso and hivex; this half needs
+    neither, so both are skipped for it. (Fork issue #15.)
     """
-    if not getattr(task, 'install_virtio_drivers', False):
+    if not clear_hibernation_only and not getattr(task, 'install_virtio_drivers', False):
         return False
     run_on_node = node_exec or _pve_node_exec
 
@@ -3776,7 +3784,8 @@ def _inject_virtio_drivers(pve_mgr, task, node_exec=None):
         task.log("[VirtIO] ⚠ virtio-win.iso not found — skipping. Searched: " + ", ".join(iso_candidates))
         task.log("[VirtIO]   Hint: drop virtio-win.iso into /var/lib/vz/template/iso/ or set virtio_iso_path")
         return _virtio_not_injected(task, "virtio-win.iso was not found on the node")
-    task.log(f"[VirtIO] ISO: {iso_path}")
+    task.log(f"[VirtIO] ISO: {iso_path}" if iso_path
+             else "[VirtIO] Clearing a Fast Startup hibernation file; no ISO needed.")
 
     # 3) Build a single shell script — easier to follow + we get one rc back.
     # NS Apr 2026 — storage-type-aware: lvm/iSCSI/zfs are already block devices,
@@ -3829,6 +3838,9 @@ def _inject_virtio_drivers(pve_mgr, task, node_exec=None):
         f"RBD_MAP=({rbd_map})\n"
         f"ISO={shlex.quote(iso_path)}\n"
         f"DRIVERS=\"{drivers_arg}\"\n"
+        # Fork issue #15 — 1 stops after the Windows volume is mounted, which is all that
+        # is needed to clear a Fast Startup hibernation file.
+        f"CLEAN_ONLY={1 if clear_hibernation_only else 0}\n"
         "TMP=$(mktemp -d /tmp/v2p-virtio-XXXXXX)\n"
         "ISO_MNT=\"$TMP/iso\"; WIN_MNT=\"$TMP/win\"; mkdir -p \"$ISO_MNT\" \"$WIN_MNT\"\n"
         "LOOP=\"\"; NBD=\"\"; RBD=\"\"\n"
@@ -3936,6 +3948,11 @@ def _inject_virtio_drivers(pve_mgr, task, node_exec=None):
         # Sanity check that we actually got RW
         "touch \"$WIN_MNT/.pegaprox-rw-test\" 2>/dev/null && rm -f \"$WIN_MNT/.pegaprox-rw-test\" || "
         "{ echo 'NTFS_NOT_RW'; exit 6; }\n"
+        # Fork issue #15 — the hibernation half stops here. The mount above carried
+        # `remove_hiberfile`, so by this line the saved kernel session is already gone and
+        # the guest will boot cold on whatever hardware it now has. The trap unwinds the
+        # mount and the loop device on the way out.
+        "[ \"$CLEAN_ONLY\" = 1 ] && { echo 'HIBERNATION_CLEARED'; exit 0; }\n"
         # Find Windows directory (case-sensitive on ntfs-3g)
         "WDIR=\"\"; for d in Windows WINDOWS windows; do "
         "[ -d \"$WIN_MNT/$d/System32/config\" ] && { WDIR=\"$d\"; break; }; "
@@ -4350,6 +4367,12 @@ def _inject_virtio_drivers(pve_mgr, task, node_exec=None):
                                   "at the first boot")
             break
 
+    if 'GUEST_WAS_HIBERNATED' in out_str:
+        task.log('[VirtIO] The guest was hibernated or had shut down with Fast Startup. '
+                 'Its saved session has been discarded, so it will boot cold on the target '
+                 '— which is the only way it can come up on hardware it was not saved on. '
+                 'Anything that was open in that session is gone.')
+
     #: The caller needs to tell this apart from any other failure: the files are staged and
     #: correct, and the remedy is a different driver release rather than a retry.
     unsignable = sorted({line.strip().split()[-1] for line in out_str.splitlines()
@@ -4382,6 +4405,13 @@ def _inject_virtio_drivers(pve_mgr, task, node_exec=None):
                  "reach its disk on VirtIO hardware. The driver ISO has no usable variant "
                  "for this guest's Windows version.")
         return _virtio_not_injected(task, "neither storage driver could be registered")
+
+    if clear_hibernation_only:
+        if rc == 0 and 'HIBERNATION_CLEARED' in out_str:
+            task.log('[VirtIO] ✓ Windows volume prepared; no drivers were installed.')
+            return True
+        task.log(f"[VirtIO] ✗ Could not prepare the Windows volume: rc={rc} {out_str[-300:]}")
+        return False
 
     if rc == 0 and 'INJECTION_OK' in out_str:
         task.log("[VirtIO] ✓ Drivers staged + registry merged.")
