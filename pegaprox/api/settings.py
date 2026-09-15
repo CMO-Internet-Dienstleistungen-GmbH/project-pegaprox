@@ -2162,6 +2162,12 @@ def update_server_settings():
                 if settings.get('port') != new_port:
                     restart_required = True
                 settings['port'] = new_port
+            # Fork patch #15 — see _read_hyperv_default_vlan.
+            if 'hyperv_default_vlan' in data:
+                vlan, error = _read_hyperv_default_vlan(data['hyperv_default_vlan'])
+                if error:
+                    return jsonify({'error': error}), 400
+                settings['hyperv_default_vlan'] = vlan
             if 'http_redirect_port' in data:
                 new_http_port = int(data['http_redirect_port'])
                 if settings.get('http_redirect_port') != new_http_port:
