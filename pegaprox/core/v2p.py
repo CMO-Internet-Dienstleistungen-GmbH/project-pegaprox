@@ -3992,8 +3992,8 @@ def _inject_virtio_drivers(pve_mgr, task, node_exec=None, clear_hibernation_only
         # ship Server 2025 vioscsi only under 2k25/, w11/ might be missing it.
         # Try multiple subdirs per driver; first hit wins.
         "case \"$VER_BUILD\" in\n"
-        "  26100|26200|26300|26400|26500) PRIMARY=\"2k25/amd64\"; FALLBACKS=\"w11/amd64\" ;;\n"
-        "  20348)                          PRIMARY=\"2k22/amd64\"; FALLBACKS=\"w11/amd64\" ;;\n"
+        "  26100|26200|26300|26400|26500) PRIMARY=\"2k25/amd64\"; FALLBACKS=\"2k22/amd64 w11/amd64\" ;;\n"
+        "  20348)                          PRIMARY=\"2k22/amd64\"; FALLBACKS=\"w11/amd64 2k19/amd64\" ;;\n"
         "  17763)                          PRIMARY=\"2k19/amd64\"; FALLBACKS=\"w10/amd64\" ;;\n"
         "  14393)                          PRIMARY=\"2k16/amd64\"; FALLBACKS=\"w10/amd64\" ;;\n"
         "  9600)                           PRIMARY=\"2k12R2/amd64\"; FALLBACKS=\"w8.1/amd64\" ;;\n"
