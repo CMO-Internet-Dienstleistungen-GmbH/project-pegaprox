@@ -192,7 +192,12 @@
             
             // Ensure tasks is an array
             const safeTasks = Array.isArray(tasks) ? tasks : [];
-            const runningCount = safeTasks.filter(task => task && task.status === 'running').length;
+            // Fork: a Hyper-V call waiting for the host's session is 'queued'. It is work in
+            // flight, so it counts with the running ones -- a waiting call that the bar did not
+            // count would look like nothing was happening.
+            const isActive = (task) => task && (task.status === 'running' || task.status === 'queued');
+            const statusLabel = (status) => status === 'queued' ? t('taskStatusQueued') : (status || '-');
+            const runningCount = safeTasks.filter(isActive).length;
             const failedCount = safeTasks.filter(task => task && (task.status === 'failed' || task.status === 'error')).length;
             
             // #738 — auto-expand only for a task the user actually just started: an unseen UPID
@@ -258,7 +263,7 @@
             // Filter tasks
             const filteredTasks = safeTasks.filter(task => {
                 if (!task) return false;
-                if (filter === 'running') return task.status === 'running';
+                if (filter === 'running') return isActive(task);
                 if (filter === 'error') return task.status === 'failed' || task.status === 'error';
                 if (filter === 'today') {
                     const today = new Date();
@@ -350,7 +355,7 @@
                 const log = o.log !== undefined ? o.log : taskLog;
                 const logLoading = o.loading !== undefined ? o.loading : taskLogLoading;
                 const close = o.close || (() => setSelectedTask(null));
-                const look = o.tone || (task.status === 'running' ? 'info' : task.status === 'failed' || task.status === 'error' ? 'error' : /^WARNINGS/.test(task.status || '') ? 'warning' : 'success');
+                const look = o.tone || (task.status === 'queued' ? 'warning' : task.status === 'running' ? 'info' : task.status === 'failed' || task.status === 'error' ? 'error' : /^WARNINGS/.test(task.status || '') ? 'warning' : 'success');
                 return (
                     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70" onClick={close}>
                         <div className="w-full max-w-3xl bg-proxmox-card border border-proxmox-border rounded-xl overflow-hidden" onClick={e => e.stopPropagation()}>
@@ -386,7 +391,7 @@
                                         look === 'error' ? 'text-red-400' :
                                         look === 'warning' ? 'text-yellow-400' :
                                         'text-green-400'
-                                    }`}>{o.statusText || task.status || '-'}</span>
+                                    }`}>{o.statusText || statusLabel(task.status)}</span>
                                 </div>
                                 <div>
                                     <span className="text-gray-500 block">{t('startTime')}</span>
@@ -433,7 +438,7 @@
                             </div>
                             
                             {/* Actions */}
-                            {task.status === 'running' && onCancel && (
+                            {task.status === 'running' && onCancel && task.cancellable !== false && (
                                 <div className="p-4 border-t border-proxmox-border bg-proxmox-dark">
                                     <button
                                         onClick={() => { (o.cancel || onCancel)(task); close(); }}
@@ -582,13 +587,14 @@
                                             ) : filteredTasks.map((task, idx) => {
                                                 if (!task) return null;
                                                 const isRunning = task.status === 'running';
+                                                const isQueued = task.status === 'queued';
                                                 // NS: a finished PVE task is 'stopped' with the real result in exitstatus
                                                 // ('OK' = success, anything else = failure). #590: failed backups came back
                                                 // as 'stopped' + a non-OK exitstatus and slipped through to the green bucket.
                                                 const _ex = task.exitstatus || '';
                                                 // "WARNINGS: n" ended, like in Proxmox: yellow, not red
                                                 const isWarn = !isRunning && /^WARNINGS/.test(_ex);
-                                                const isFailed = task.status === 'failed' || task.status === 'error' || (!isRunning && _ex && _ex !== 'OK' && !isWarn);
+                                                const isFailed = task.status === 'failed' || task.status === 'error' || (!isRunning && !isQueued && _ex && _ex !== 'OK' && !isWarn);
                                                 
                                                 return (
                                                     <tr 
@@ -598,6 +604,7 @@
                                                     >
                                                         <td className="px-4 py-2">
                                                             <span className={`inline-block w-2 h-2 rounded-full ${
+                                                                isQueued ? 'bg-yellow-400' :
                                                                 isRunning ? 'bg-blue-500 animate-pulse' :
                                                                 isFailed ? 'bg-red-500' :
                                                                 isWarn ? 'bg-yellow-500' :
@@ -621,13 +628,14 @@
                                                         </td>
                                                         <td className="px-4 py-2">
                                                             <span className={`px-2 py-0.5 rounded text-xs ${
+                                                                isQueued ? 'bg-yellow-500/20 text-yellow-400' :
                                                                 isRunning ? 'bg-blue-500/20 text-blue-400' : 
                                                                 isFailed ? 'bg-red-500/20 text-red-400' : 
                                                                 isWarn ? 'bg-yellow-500/20 text-yellow-400' :
                                                                 'bg-green-500/20 text-green-400'
                                                             }`} title={_ex && _ex !== task.status ? _ex : undefined}>
                                                                 {/* a failed task says what Proxmox said, not just 'failed' */}
-                                                                {isFailed && _ex ? _ex : (task.status || '-')}
+                                                                {isFailed && _ex ? _ex : statusLabel(task.status)}
                                                             </span>
                                                         </td>
                                                     </tr>
@@ -19089,7 +19097,8 @@
 
             const clearCompletedTasks = () => {
                 taskUpdateTimestamp.current = Date.now();
-                setTasks(prev => prev.filter(item => item && item.status === 'running'));
+                // Fork: a Hyper-V call still waiting for a session is not completed either.
+                setTasks(prev => prev.filter(item => item && (item.status === 'running' || item.status === 'queued')));
             };
 
             // Cancel a running task
@@ -20959,6 +20968,27 @@
                 }, 5000);
                 return () => clearInterval(id);
             }, [selectedHyperV?.id, hypervFreshness?.refreshing]);
+
+            // The calls PegaProx is making to the selected Hyper-V host, in the task bar.
+            //
+            // A cluster gets this from the cluster effect further down, which never runs for
+            // a Hyper-V host because selecting one leaves selectedCluster empty. The SSE
+            // 'tasks' frame for the host arrives through the "all clusters" branch; this is
+            // the initial read and the fallback when SSE is quiet. The list is held in
+            // PegaProx's memory, so polling it costs the host nothing.
+            useEffect(() => {
+                const hostId = selectedHyperV?.id;
+                if (!hostId || selectedCluster) return;
+                taskUpdateTimestamp.current = 0;
+                initialTaskFetchPending.current = true;
+                setTasks([]);
+                fetchTasks(hostId);
+                const id = setInterval(() => {
+                    if (Date.now() - taskUpdateTimestamp.current < 3000) return;
+                    fetchTasks(hostId);
+                }, 5000);
+                return () => clearInterval(id);
+            }, [selectedHyperV?.id, selectedCluster?.id]);
             
             // Watch VM detail via SSE (replaces 10s polling)
             useEffect(() => {
@@ -37510,8 +37540,8 @@
                             onClear={clearCompletedTasks}
                             onClose={() => setShowTaskBar(false)}
                             onCancel={cancelTask}
-                            onRefresh={() => selectedCluster && fetchTasks(selectedCluster.id)}
-                            clusterId={selectedCluster?.id}
+                            onRefresh={() => (selectedCluster || selectedHyperV) && fetchTasks((selectedCluster || selectedHyperV).id)}
+                            clusterId={selectedCluster?.id || selectedHyperV?.id}
                             clusterName={selectedCluster ? clusterLabel(selectedCluster) : ''}
                             autoExpandEnabled={user?.taskbar_auto_expand !== false}
                             crNav={crTaskNav}
