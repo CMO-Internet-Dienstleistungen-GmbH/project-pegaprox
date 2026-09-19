@@ -23,6 +23,7 @@ from pegaprox.utils.ssh import _pve_node_exec, forget_key_refusal
 from pegaprox.utils.realtime import broadcast_sse
 from pegaprox.utils.audit import log_audit
 from pegaprox.core import hyperv_drivers
+from pegaprox.core.virtio_firstboot import (FIRST_BOOT_SCRIPT_NAME, FIRST_BOOT_SERVICE, FIRST_BOOT_SERVICE_COMMAND, first_boot_script_staging as _first_boot_script_staging)  # Fork patch #15
 
 # every _ssh_exec of this module logs in to the ESXi host with the password from the
 # migration dialog, and ESXi locks the account after a few failed logins: one login per
