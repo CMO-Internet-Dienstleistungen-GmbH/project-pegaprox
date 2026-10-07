@@ -405,6 +405,8 @@ SYNC_TABLES = (
     # domains stay first: emptying that table cascades to the three after it (core/db.py)
     'ocfs2_domains', 'ocfs2_luns', 'ocfs2_domain_nodes', 'ocfs2_datastores', 'ocfs2_jobs', 'ocfs2_kernels',
     'ocfs2_kernel_checks', 'ocfs2_kernel_pins', 'ocfs2_kernel_runs',
+    # who asked for each snapshot: it is the active instance's record, and a standby that takes over keeps it
+    'snapshot_authors',
 )
 LOCAL_TABLES = (
     'sessions', 'audit_log', 'task_users', 'migration_history', 'metrics_history',
