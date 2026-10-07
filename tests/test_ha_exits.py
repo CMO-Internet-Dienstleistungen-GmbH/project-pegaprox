@@ -770,6 +770,8 @@ AUTOMATIONS = {
     # a history report (power, costs, right-sizing) worked out in a greenlet of its own:
     # the metrics history and the guest list (an API GET), nothing else
     ('pegaprox/api/helpers.py', '_report_start'): (1, 'read'),
+    # Hyper-V sources: reading a host and closing a replaced connection
+    ('pegaprox/api/hyperv.py', 'update_hyperv_host'): (1, 'read'),
     ('pegaprox/api/multi_sdn.py', 'start_scanner'): (1, 'confirm'),
     ('pegaprox/api/realtime.py', 'update_sse_subscription'): (1, 'read'),
     ('pegaprox/api/reports.py', '<module>'): (2, 'read'),

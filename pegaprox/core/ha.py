@@ -375,6 +375,9 @@ SYNC_TABLES = (
     'custom_cloud_templates', 'power_rates', 'power_host_profiles', 'cost_rates',
     'auto_install_profiles',
     'pegaprox_kv',
+    # Hyper-V migration sources: the hosts with their credentials, and which Proxmox VMID each
+    # source guest was given, so a standby that takes over does not hand the same one out again
+    'hyperv_hosts', 'hyperv_vmid_map', 'hyperv_vmid_sequence',
     # Proxmox HA rules a rolling update switched off: whoever acts next switches them on (#954)
     'suspended_ha_rules',
     # a rolling update and the phase each node is in: the next active pauses a run it finds
