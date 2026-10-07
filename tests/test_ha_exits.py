@@ -848,6 +848,8 @@ AUTOMATIONS = {
     ('pegaprox/background/cross_cluster_replication.py', '_xcrepl_loop'): (1, 'job'),
     ('pegaprox/background/cross_cluster_replication.py', 'start_cross_cluster_replication_thread'): (1, 'confirm'),
     ('pegaprox/background/guest_index.py', 'start_guest_index_thread'): (1, 'read'),
+    # the health rollup is computed from reads and pushed over the SSE channel
+    ('pegaprox/background/health.py', 'start_health_broadcast_thread'): (1, 'read'),
     # the values of this host and of this process, once a minute in every role: /proc and
     # the sizes of this machine's file systems, nothing else is asked
     ('pegaprox/background/host_status.py', 'start_host_status_thread'): (1, 'local'),
