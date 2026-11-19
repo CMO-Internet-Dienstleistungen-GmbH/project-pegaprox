@@ -86,10 +86,30 @@
             );
         }
 
+        // The two columns as CrTable (Corporate Redesigned) takes them. The redesign
+        // draws the cluster's snapshot overview with a table of its own, so it gets
+        // the same values under the same rules through this one hook instead of a
+        // copy of them in cr_modules.js. `text` is what the table's search matches.
+        function snapshotMetaColumns(t) {
+            const tr = (key, fallback) => {
+                const v = typeof t === 'function' ? t(key) : null;
+                return v && v !== key ? v : fallback;
+            };
+            return [
+                { key: 'author', label: tr('snapshotAuthor', 'Created by'), width: 150,
+                  sortValue: s => snapshotAuthorLabel(s, t), text: s => snapshotAuthorLabel(s, t),
+                  render: s => <span data-cr-snap-author=""><SnapshotAuthor snap={s} t={t} /></span> },
+                { key: 'description', label: tr('description', 'Description'), flex: true, min: 160,
+                  text: s => (typeof s.description === 'string' ? s.description : ''),
+                  render: s => <span data-cr-snap-desc=""><SnapshotDescription text={s.description} t={t} /></span> },
+            ];
+        }
+
         // Later bundle files use these directly (one shared scope); the window
         // handles are for the console and for anything loaded out of order.
         try {
             window.PegaProxSnapshotAuthor = SnapshotAuthor;
             window.PegaProxSnapshotDescription = SnapshotDescription;
             window.PegaProxSnapshotAuthorLabel = snapshotAuthorLabel;
+            window.PegaProxSnapshotMetaColumns = snapshotMetaColumns;
         } catch (_) {}
