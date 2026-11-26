@@ -16122,7 +16122,7 @@ const dismissXhmMigrations=async mid=>{const url=mid?`${API_URL}/xhm/migrations/
 // stayed is still on the list, and so is what it logged.
 if((data.removed||[]).includes(xhmSelectedMigration))setXhmSelectedMigration(null);// A record that refused to go stays on the list; saying nothing would
 // make the click look like it did not register.
-(data.kept||[]).forEach(k=>addToast('Error',`${k.id}: ${k.reason}`,'error'));setXhmDismissAsk(null);fetchXhmMigrations();}else{addToast('Error',data.error||'Could not dismiss the migration','error');}}catch(e){addToast('Error',e.message,'error');}finally{setXhmDismissing(false);}};const xhmClusterLabel=id=>{const c=clusters.find(x=>x.id===id);return c?`${c.name} (${id})`:id||'—';};const startXhmMigration=async()=>{if(haReadOnly){haRefusedRef.current?.();return;}// the active acts (#625)
+(data.kept||[]).forEach(k=>addToast('Error',`${k.id}: ${k.reason}`,'error'));setXhmDismissAsk(null);fetchXhmMigrations();}else{addToast('Error',data.error||'Could not dismiss the migration','error');}}catch(e){addToast('Error',e.message,'error');}finally{setXhmDismissing(false);}};const xhmClusterLabel=id=>{const c=allClusters.find(x=>x.id===id);return c?`${c.name} (${id})`:id||'—';};const startXhmMigration=async()=>{if(haReadOnly){haRefusedRef.current?.();return;}// the active acts (#625)
 setXhmLoading(true);try{const body={...xhmForm};// target_hardware() on the server reads `drivers`. `hardware` goes
 // along for a server that predates the Linux choice.
 body.drivers=xhmForm.drivers;body.hardware=xhmForm.drivers==='none'?'compatible':'virtio';// Fork patch #15 — an option this direction refuses must not be sent
@@ -16149,13 +16149,13 @@ useEffect(()=>{if(!xhmForm.source_vmid||xhmSourceVms.length===0)return;const cho
 const fetchXhmSourceVms=useCallback(async(cid,hyperv)=>{try{const resp=await authFetch(`${API_URL}/${hyperv?`hyperv/${cid}/vms`:`clusters/${cid}/resources`}`);if(!resp?.ok)return;const data=await resp.json();const rows=hyperv?data.vms||[]:Array.isArray(data)?data:data.data||[];setXhmSourceVms(rows.filter(r=>r.type==='qemu'||r.vmtype==='qemu'||r.type==='vm'));}catch(e){}},[authFetch]);// fetch source VMs when source cluster changes
 useEffect(()=>{if(!xhmForm.source_cluster){setXhmSourceVms([]);return;}const cid=xhmForm.source_cluster;// The previous source's VMs are not this source's. Same reason as the host
 // view: a picker that keeps them offers a VM that is not on the chosen host.
-setXhmSourceVms([]);xhmSourceClusterRef.current=cid;(async()=>{await fetchXhmSourceVms(cid,hvType(clusters.find(c=>c.id===cid))==='hyperv');// also ensure metrics are loaded for node dropdown
+setXhmSourceVms([]);xhmSourceClusterRef.current=cid;(async()=>{await fetchXhmSourceVms(cid,hvType(allClusters.find(c=>c.id===cid))==='hyperv');// also ensure metrics are loaded for node dropdown
 if(!sidebarClusterData[cid]?.metrics&&cid!==selectedCluster?.id){fetchSidebarClusterData(cid);}})();},[xhmForm.source_cluster]);// Fork patch #15 — for a Hyper-V source the plan is fetched as soon as source and
 // target are both chosen, rather than on a button. The checks are the point of
 // this wizard for that direction, and a list that only appears after somebody
 // presses "analyse" is a list most people never see. The other directions keep
 // the button: their plan is a summary, not a verdict.
-useEffect(()=>{if(!xhmForm.source_cluster||!xhmForm.source_vmid||!xhmForm.target_cluster)return;if(hvType(clusters.find(c=>c.id===xhmForm.source_cluster))!=='hyperv')return;fetchXhmPlan();},[xhmForm.source_cluster,xhmForm.source_vmid,xhmForm.target_cluster]);// Fork patch #15 — re-ask the Hyper-V preflight whenever a target choice
+useEffect(()=>{if(!xhmForm.source_cluster||!xhmForm.source_vmid||!xhmForm.target_cluster)return;if(hvType(allClusters.find(c=>c.id===xhmForm.source_cluster))!=='hyperv')return;fetchXhmPlan();},[xhmForm.source_cluster,xhmForm.source_vmid,xhmForm.target_cluster]);// Fork patch #15 — re-ask the Hyper-V preflight whenever a target choice
 // changes. Two of its checks cannot be answered at plan time, and a wizard
 // that never re-asks shows a blocker nothing in it can clear.
 const[hvPreflightBusy,setHvPreflightBusy]=useState(false);useEffect(()=>{if(!hvIsHyperVPlan(xhmPlan)){setHvPreflight(null);setHvPreflightBusy(false);return;}let dropped=false;setHvPreflightBusy(true);// Asked once the form has stopped changing, not once per keystroke.
