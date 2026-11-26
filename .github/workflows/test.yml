@@ -33,6 +33,71 @@ jobs:
           python3 --version
           python3 -m venv .venv
           .venv/bin/pip install --upgrade pip
-          .venv/bin/pip install -r requirements.txt -r requirements-dev.txt
+          .venv/bin/pip install -r requirements.txt -r requirements-dev.txt pytest-xdist==3.8.0
       - name: Run test suite
-        run: .venv/bin/python -m pytest tests/ -q
+        run: .venv/bin/python -m pytest tests/ -q -n auto
+
+  # Fork CI only -- added by the PegaProx fork sync to cmo/ci-base, never part of
+  # a tag. Upstream's browser tests, run on the build and on the release it was
+  # built on at the same time; only a test that fails on the build alone, every
+  # time, fails the gate. Logic: .github/fork-ci/ui-gate.sh.
+  fork-ui-build:
+    runs-on: ubuntu-24.04
+    outputs:
+      failed: ${{ steps.run.outputs.failed }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Install with Playwright
+        run: bash .github/fork-ci/ui-gate.sh install 'playwright==1.65.3' 'pytest-xdist==3.8.0'
+      - name: Run the browser tests on the build
+        id: run
+        run: |
+          bash .github/fork-ci/ui-gate.sh run "$RUNNER_TEMP/failed.json"
+          echo "failed=$(cat "$RUNNER_TEMP/failed.json")" >> "$GITHUB_OUTPUT"
+
+  fork-ui-release:
+    runs-on: ubuntu-24.04
+    outputs:
+      failed: ${{ steps.run.outputs.failed }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - name: Install with Playwright
+        run: bash .github/fork-ci/ui-gate.sh install 'playwright==1.65.3' 'pytest-xdist==3.8.0'
+      - name: Run the browser tests on the release
+        id: run
+        run: |
+          bash .github/fork-ci/ui-gate.sh run "$RUNNER_TEMP/failed.json"
+          echo "failed=$(cat "$RUNNER_TEMP/failed.json")" >> "$GITHUB_OUTPUT"
+
+  fork-ui-gate:
+    needs: [fork-ui-build, fork-ui-release]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          path: build
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: release
+      - name: Find the tests that failed only on the build
+        id: candidates
+        env:
+          BUILD_FAILED: ${{ needs.fork-ui-build.outputs.failed }}
+          RELEASE_FAILED: ${{ needs.fork-ui-release.outputs.failed }}
+        run: |
+          printf '%s' "$BUILD_FAILED" > "$RUNNER_TEMP/build.json"
+          printf '%s' "$RELEASE_FAILED" > "$RUNNER_TEMP/release.json"
+          bash build/.github/fork-ci/ui-gate.sh candidates \
+            "$RUNNER_TEMP/build.json" "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/candidates.txt"
+          if [ -s "$RUNNER_TEMP/candidates.txt" ]; then echo "any=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Install both trees
+        if: steps.candidates.outputs.any == 'true'
+        run: |
+          (cd build && bash .github/fork-ci/ui-gate.sh install 'playwright==1.65.3' 'pytest-xdist==3.8.0')
+          (cd release && bash .github/fork-ci/ui-gate.sh install 'playwright==1.65.3' 'pytest-xdist==3.8.0')
+      - name: Run them again on the build and on the release
+        if: steps.candidates.outputs.any == 'true'
+        run: bash build/.github/fork-ci/ui-gate.sh confirm build release "$RUNNER_TEMP/candidates.txt"
