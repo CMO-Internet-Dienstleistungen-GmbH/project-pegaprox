@@ -71,7 +71,10 @@ upstream release with a changed patch set (a fix added, reworked, or dropped).
    `test.yml`, with one change: it runs on every core of the runner
    (`pytest-xdist`, `-n auto`). The build goes to `cmo/ci`, the release plus
    that one workflow line to `cmo/ci-base`, and a standing draft PR between
-   the two triggers the workflow on exactly the built tree. The script waits for the run and stops on
+   the two triggers the workflow on exactly the built tree. When a new release
+   moves `cmo/ci-base`, the script closes that PR first and opens a new one
+   after both pushes, because GitHub starts no run on a PR that was in
+   conflict while its base moved. The script waits for the run and stops on
    red. The suite never runs on the machine doing the sync: upstream's tests
    assume Linux and fail on a workstation for reasons unrelated to the tree
    ([ADR 0001](docs/adr/0001-test-the-build-in-the-forks-ci.md)). Needs the

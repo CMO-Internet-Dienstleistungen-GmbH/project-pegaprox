@@ -426,10 +426,6 @@ if [ "$SKIP_TESTS" -eq 0 ]; then
     # line in test.yml, and nothing the tag contains.
     info "running the test suite in the fork's CI ($CI_WORKFLOW, $CI_BRANCH -> $CI_BASE_BRANCH)"
     CI_BASE_SHA="$(ci_parallel_base "$RELEASE_SHA" ".github/workflows/$CI_WORKFLOW")"
-    git -C "$REPO_ROOT" push --quiet --force-with-lease="$CI_BASE_BRANCH" \
-        "$FORK_REMOTE" "$CI_BASE_SHA:refs/heads/$CI_BASE_BRANCH"
-    git -C "$REPO_ROOT" push --quiet --force-with-lease="$CI_BRANCH" \
-        "$FORK_REMOTE" "$BUILT_SHA:refs/heads/$CI_BRANCH"
 
     # One standing draft PR between the two branches is what makes upstream's
     # pull_request trigger fire on every push. It is never merged; the branches
@@ -439,11 +435,34 @@ if [ "$SKIP_TESTS" -eq 0 ]; then
     fork_owner="${FORK_SLUG%%/*}"
     ci_pr="$(gh api --method GET "repos/$FORK_SLUG/pulls" -f state=open -f head="$fork_owner:$CI_BRANCH" \
              -f base="$CI_BASE_BRANCH" --jq '.[0].number // empty')"
+
+    # Except when the base moves to a new release. Between the base push and the
+    # head push the old build sits on the new release, which it does not merge
+    # onto, and the PR never recovers from that moment: for v1.5.1 neither of
+    # two later pushes to the head started a run, although both merged cleanly,
+    # while a freshly opened PR on the same commits started one at once. So the
+    # standing PR is closed before the base moves and a new one opened after
+    # the head followed. A closed PR cannot be reopened once its head was
+    # force-pushed, hence a new one rather than the old one again.
+    live_base="$(gh api "repos/$FORK_SLUG/branches/$CI_BASE_BRANCH" --jq '.commit.sha' 2>/dev/null)" \
+        || live_base=""
+    if [ -n "$ci_pr" ] && [ "$live_base" != "$CI_BASE_SHA" ]; then
+        info "$CI_BASE_BRANCH moves to a new release -- replacing CI pull request #$ci_pr"
+        gh api -X PATCH "repos/$FORK_SLUG/pulls/$ci_pr" -f state=closed >/dev/null \
+            || die "could not close the CI pull request #$ci_pr before moving $CI_BASE_BRANCH"
+        ci_pr=""
+    fi
+
+    git -C "$REPO_ROOT" push --quiet --force-with-lease="$CI_BASE_BRANCH" \
+        "$FORK_REMOTE" "$CI_BASE_SHA:refs/heads/$CI_BASE_BRANCH"
+    git -C "$REPO_ROOT" push --quiet --force-with-lease="$CI_BRANCH" \
+        "$FORK_REMOTE" "$BUILT_SHA:refs/heads/$CI_BRANCH"
+
     if [ -z "$ci_pr" ]; then
         gh api -X POST "repos/$FORK_SLUG/pulls" -F draft=true \
             -f head="$CI_BRANCH" -f base="$CI_BASE_BRANCH" \
             -f title="ci: test the rebuilt integration branch" \
-            -f body="Standing draft PR used by scripts/sync-upstream-release.sh on cmo/automation: every rebuild is pushed to $CI_BRANCH so the test suite runs on it before a tag is published. Never merge, never close." \
+            -f body="Standing draft PR used by scripts/sync-upstream-release.sh on cmo/automation: every rebuild is pushed to $CI_BRANCH so the test suite runs on it before a tag is published. Never merge it. The sync closes it and opens a new one whenever $CI_BASE_BRANCH moves to a new release." \
             >/dev/null || die "could not open the CI pull request $CI_BRANCH -> $CI_BASE_BRANCH"
     fi
 
@@ -454,7 +473,7 @@ if [ "$SKIP_TESTS" -eq 0 ]; then
                   --commit "$BUILT_SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
         [ -n "$ci_run" ] && break
         [ "$waited" -lt "$CI_APPEAR_TIMEOUT_SECONDS" ] \
-            || die "no $CI_WORKFLOW run for $BUILT_SHA after ${CI_APPEAR_TIMEOUT_SECONDS}s — check the CI pull request"
+            || die "no $CI_WORKFLOW run for $BUILT_SHA after ${CI_APPEAR_TIMEOUT_SECONDS}s — close the CI pull request $CI_BRANCH -> $CI_BASE_BRANCH and run the sync again; it opens a new one"
         sleep "$CI_POLL_SECONDS"
         waited=$((waited + CI_POLL_SECONDS))
     done

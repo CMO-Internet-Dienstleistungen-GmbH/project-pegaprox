@@ -83,3 +83,29 @@ release, so a re-run pushes the same sha.
   that a serial run would not give is a reason to revert it.
 - Patch branches still keep out of `.github/workflows/`; the change lives only
   in what the sync pushes to `cmo/ci-base`.
+
+## Amendment 2026-12-07: a new release gets a new pull request
+
+The standing pull request stopped starting runs after v1.5.1 moved
+`cmo/ci-base`. The sync pushes the base first and the head a few seconds later,
+and in between the old build (v1.5.0 plus the patches) sat on the new release,
+which it does not merge onto: 14 files conflict. GitHub Actions created no
+check suite for either of the two later pushes to `cmo/ci`, although both
+merged cleanly. The sync waited in vain, and the build was tagged by hand
+without the gate. A freshly opened pull request on the same two commits
+started a run at once.
+
+Why GitHub never recovers is not documented; the conflict at the moment of the
+base push is confirmed, the stale merge state that follows is inferred from the
+missing check suites. The decision does not depend on it:
+
+- When the base moves to a new release, the sync closes the standing pull
+  request before pushing and opens a new one after both pushes. Its `opened`
+  event starts the run on the finished pair, with no conflict in between.
+- A closed pull request cannot be reopened once its head was force-pushed, so
+  it is a new pull request, not the old one reopened. Pull request numbers grow
+  by one per release; the closed ones stay as a record.
+- A sync on the same release pushes the same base sha (`ci_parallel_base` is
+  deterministic) and keeps the standing pull request.
+- If a run still does not appear, the sync stops as before and says to close
+  the pull request and run again.
