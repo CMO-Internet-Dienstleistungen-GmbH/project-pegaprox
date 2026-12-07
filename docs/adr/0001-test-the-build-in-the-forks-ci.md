@@ -109,3 +109,36 @@ missing check suites. The decision does not depend on it:
   deterministic) and keeps the standing pull request.
 - If a run still does not appear, the sync stops as before and says to close
   the pull request and run again.
+
+## Amendment 2026-12-07: the browser tests run against the release
+
+Upstream's `test.yml` installs no browser, so every Playwright test skips in
+its CI and in ours; on v1.5.1 the files that drive a browser hold about 2,300
+tests. Our patches carry no browser tests of their own, so what the gate
+missed is a patch breaking one of upstream's.
+
+Measured locally on v1.5.1 (Ubuntu 24.04, Python 3.12, Playwright 1.65.3,
+Chromium and Firefox): the plain release fails 42 of its browser tests, the
+build 41. Only 30 failed in both runs, and the rest moved from run to run.
+Run three more times each, one test failed on the build every time and never
+on the release: the corporate *Add Cluster* dialog, where the Hyper-V
+connection type added by `feat/hyperv-migration-source` covers the ESXi
+button. Upstream has no browser results to compare against -- its own CI skips
+these tests -- so the fork produces the reference itself.
+
+- Three jobs are appended to `test.yml` on `cmo/ci-base` (`ci/ui-jobs.yml`),
+  running next to the pytest job: the browser tests on the build and on the
+  release, side by side, then a job that compares them.
+- A test that fails on the build but not on the release is run three more
+  times in both trees. The gate fails only for a test that fails every time on
+  the build and never on the release. A red result on the release alone, or a
+  test that flickers in either tree, does not decide anything.
+- The logic lives in `ci/ui-gate.sh` on `cmo/automation`. The sync copies it
+  to `.github/fork-ci/ui-gate.sh` in the base commit; neither reaches a tag.
+- Playwright is pinned in `scripts/lib.sh` like pytest-xdist. The jobs reuse
+  upstream's pinned checkout action. If `test.yml` has none, or `jobs:` is no
+  longer its last top-level key, the browser jobs are left out with a warning
+  and the gate is what it was before.
+- A regression in a test that already flickers on the release is not caught.
+  That is the price of a gate that does not turn red for upstream's own
+  instability.

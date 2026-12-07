@@ -68,10 +68,15 @@ upstream release with a changed patch set (a fix added, reworked, or dropped).
      `commit_message`; branch commit order never decides the subject.
 4. Regenerate the artefacts once more and commit them if they changed.
 5. Run the test suite in the fork's GitHub Actions — upstream's own
-   `test.yml`, with one change: it runs on every core of the runner
-   (`pytest-xdist`, `-n auto`). The build goes to `cmo/ci`, the release plus
-   that one workflow line to `cmo/ci-base`, and a standing draft PR between
-   the two triggers the workflow on exactly the built tree. When a new release
+   `test.yml`, with two changes: it runs on every core of the runner
+   (`pytest-xdist`, `-n auto`), and three jobs from `ci/ui-jobs.yml` run
+   upstream's browser tests, which upstream's CI never runs. They run on the
+   build and on the release side by side; a test that fails on the build is
+   run three more times in both trees, and the gate fails only when it fails
+   every time on the build and never on the release (`ci/ui-gate.sh`). The
+   build goes to `cmo/ci`, the release plus those workflow changes to
+   `cmo/ci-base`, and a standing draft PR between the two triggers the
+   workflow on exactly the built tree. When a new release
    moves `cmo/ci-base`, the script closes that PR first and opens a new one
    after both pushes, because GitHub starts no run on a PR that was in
    conflict while its base moved. The script waits for the run and stops on

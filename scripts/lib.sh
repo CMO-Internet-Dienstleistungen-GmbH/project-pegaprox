@@ -120,49 +120,89 @@ pr_merged() {
 # The pytest-xdist the fork's CI installs on top of upstream's dev requirements.
 # Pinned so a new xdist release cannot change the gate between two syncs.
 CI_XDIST_PIN='pytest-xdist==3.8.0'
+# The Playwright the fork's browser jobs install. Upstream pins none and its CI
+# installs none, so this is ours; same reason for the pin as above.
+CI_PLAYWRIGHT_PIN='playwright==1.65.3'
 
 # The commit cmo/ci-base points at: ci_parallel_base <release sha> <workflow path>
 #
-# Upstream's test.yml runs its 15,000 tests one after another on a four-core
-# runner, which took 50 minutes for v1.4.0. This returns a commit on top of the
-# release whose only change is that workflow file, installing pytest-xdist next
-# to upstream's dev requirements and running pytest with `-n auto`. Nothing else
-# in the tree differs, and the tag never contains it: the build descends from
-# the release, not from this commit.
+# A commit on top of the release that changes only what the fork's CI runs, so
+# the tag never contains it: the build descends from the release, not from
+# this commit. Two changes, each applied on its own:
 #
-# When upstream rewrites either of the two lines, it falls back to the plain
-# release with a warning -- the suite then runs serially but still runs, so a
-# reworded workflow costs time, never a wrong verdict.
+# - Upstream's test.yml runs its 15,000 tests one after another on a four-core
+#   runner, which took 50 minutes for v1.4.0. Two lines change: pytest-xdist
+#   is installed next to upstream's dev requirements, and pytest runs with
+#   `-n auto`. When upstream rewords either line, the suite runs serially with
+#   a warning -- a reworded workflow costs time, never a wrong verdict.
+# - Upstream's CI installs no browser, so its Playwright tests never run there.
+#   The jobs in ci/ui-jobs.yml are appended to test.yml and run them on the
+#   build and on the release side by side; ci/ui-gate.sh, which they call, is
+#   added as .github/fork-ci/ui-gate.sh. They reuse upstream's own pinned
+#   checkout action. When test.yml has no pinned checkout or `jobs:` is not its
+#   last top-level key, the browser jobs are left out with a warning.
 #
-# Author, committer and dates are fixed to the release commit, so the same
-# release always gives the same sha and a re-run pushes nothing new to the base.
+# When neither applies, the base is the plain release. Author, committer and
+# dates are fixed to the release commit, so the same release and the same
+# ci/ files always give the same sha and a re-run pushes nothing new.
 ci_parallel_base() {
-    local base="$1" path="$2" mode blob tree idx changed
+    local base="$1" path="$2" mode work blob gate_blob tree idx message
+    local parallel=0 browser=0 checkout last_key
     mode="$(git -C "$REPO_ROOT" ls-tree "$base" -- "$path" | awk '{print $1}')"
     if [ -z "$mode" ]; then
         warn "$path is not in the release -- CI runs on the plain release"
         printf '%s\n' "$base"; return 0
     fi
-    blob="$(git -C "$REPO_ROOT" cat-file blob "$base:$path" | sed -E \
+    work="$(mktemp -d "${TMPDIR:-/tmp}/pegaprox-ci-base.XXXXXX")"
+    git -C "$REPO_ROOT" cat-file blob "$base:$path" >"$work/release.yml"
+
+    sed -E \
         -e "s#^( *\\.venv/bin/pip install -r requirements\\.txt -r requirements-dev\\.txt)\$#\\1 $CI_XDIST_PIN#" \
         -e 's#^( *run: \.venv/bin/python -m pytest tests/ -q)$#\1 -n auto#' \
-        | git -C "$REPO_ROOT" hash-object -w --stdin)"
-    changed="$(git -C "$REPO_ROOT" diff --numstat "$base:$path" "$blob" | awk '{print $1}')"
-    if [ "$changed" != "2" ]; then
+        "$work/release.yml" >"$work/test.yml"
+    if [ "$(diff "$work/release.yml" "$work/test.yml" | grep -c '^>')" = "2" ]; then
+        parallel=1
+    else
         warn "upstream reworded the install or pytest line of $path -- CI runs the suite serially"
+        cp "$work/release.yml" "$work/test.yml"
+    fi
+
+    checkout="$(sed -nE 's/^ *- uses: (actions\/checkout@[0-9a-f]{40}( # .*)?)$/\1/p' "$work/release.yml" | head -1)"
+    last_key="$(grep -E '^[A-Za-z_][A-Za-z0-9_-]*:' "$work/release.yml" | tail -1)"
+    if [ -n "$checkout" ] && [ "$last_key" = "jobs:" ]; then
+        [ -z "$(tail -c 1 "$work/test.yml")" ] || printf '\n' >>"$work/test.yml"
+        sed -e "s|@CHECKOUT@|$checkout|" -e "s|@PLAYWRIGHT@|$CI_PLAYWRIGHT_PIN|" -e "s|@XDIST@|$CI_XDIST_PIN|" \
+            "$REPO_ROOT/ci/ui-jobs.yml" >>"$work/test.yml"
+        browser=1
+    else
+        warn "$path has no pinned checkout or does not end in its jobs -- CI runs no browser tests"
+    fi
+
+    if [ "$parallel" -eq 0 ] && [ "$browser" -eq 0 ]; then
+        rm -rf "$work"
         printf '%s\n' "$base"; return 0
     fi
-    idx="$(mktemp "${TMPDIR:-/tmp}/pegaprox-ci-index.XXXXXX")"
+    blob="$(git -C "$REPO_ROOT" hash-object -w "$work/test.yml")"
+    idx="$work/index"
     GIT_INDEX_FILE="$idx" git -C "$REPO_ROOT" read-tree "$base"
     GIT_INDEX_FILE="$idx" git -C "$REPO_ROOT" update-index --cacheinfo "$mode,$blob,$path"
+    if [ "$browser" -eq 1 ]; then
+        gate_blob="$(git -C "$REPO_ROOT" hash-object -w "$REPO_ROOT/ci/ui-gate.sh")"
+        GIT_INDEX_FILE="$idx" git -C "$REPO_ROOT" update-index --add \
+            --cacheinfo "100755,$gate_blob,.github/fork-ci/ui-gate.sh"
+    fi
     tree="$(GIT_INDEX_FILE="$idx" git -C "$REPO_ROOT" write-tree)"
-    rm -f "$idx"
+    rm -rf "$work"
+    message="ci:"
+    [ "$parallel" -eq 0 ] || message="$message run the suite on every core of the runner"
+    [ "$parallel" -eq 0 ] || [ "$browser" -eq 0 ] || message="$message and"
+    [ "$browser" -eq 0 ] || message="$message run the browser tests against the release"
     GIT_AUTHOR_NAME='PegaProx fork sync' GIT_AUTHOR_EMAIL='noreply@github.com' \
     GIT_COMMITTER_NAME='PegaProx fork sync' GIT_COMMITTER_EMAIL='noreply@github.com' \
     GIT_AUTHOR_DATE="$(git -C "$REPO_ROOT" log -1 --format=%cI "$base")" \
     GIT_COMMITTER_DATE="$(git -C "$REPO_ROOT" log -1 --format=%cI "$base")" \
         git -C "$REPO_ROOT" commit-tree "$tree" -p "$base" \
-            -m "ci: run the suite on every core of the runner (fork CI only, never tagged)"
+            -m "$message (fork CI only, never tagged)"
 }
 
 # Whether the published integration branch is a build still waiting for its tag:
