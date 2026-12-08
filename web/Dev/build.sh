@@ -65,6 +65,7 @@ SRC_FILES=(
     create_modals.js
     settings_modal.js
     worldmap.js
+    group_snapshots.js
     cloud.js
     cr.js
     cr_views.js
