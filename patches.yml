@@ -194,6 +194,21 @@ patches:
     commit_message: 'feat(web): skip the update and donation popups after login'
     requested_by: 52
 
+  # A cluster group (a sidebar folder) gets a snapshot tab in Corporate Redesigned:
+  # the snapshots of every connected cluster of the group, read once per cluster
+  # through the endpoint the cluster overview uses. Read-only; the other layouts are
+  # untouched. Independent of snapshot-author-metadata at source level -- it takes
+  # that patch's author/description columns only when they are in the build -- and
+  # ordered after it, so the combined bundle carries both.
+  - name: group-snapshot-overview
+    branch: feat/group-snapshot-overview
+    base: main
+    kind: feature
+    upstream_pr:
+    summary: "A cluster group lists the snapshots of all its clusters in a tab of its own"
+    commit_message: "feat(web): list a cluster group's snapshots in a tab of its own"
+    requested_by: 53
+
 generated_files:
   - path: web/index.html
     rebuild: web/Dev/build.sh
