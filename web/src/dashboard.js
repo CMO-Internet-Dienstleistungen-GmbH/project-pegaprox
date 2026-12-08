@@ -31411,6 +31411,7 @@
                                     </div>
                                 ) : selectedGroup ? (
                                     // LW: Feb 2026 - folder overlay for group
+                                    <GroupSnapshotTabs>{/* fork patch: the group's snapshot tab (group_snapshots.js) */}
                                     <GroupOverview
                                         group={selectedGroup}
                                         clusters={clusters}
@@ -31423,6 +31424,7 @@
                                         authFetch={authFetch}
                                         API_URL={API_URL}
                                     />
+                                    </GroupSnapshotTabs>
                                 ) : sidebarTopology ? (
                                     <div>
                                         <div className="corp-content-header">
