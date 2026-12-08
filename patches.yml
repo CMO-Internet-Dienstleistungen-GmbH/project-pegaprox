@@ -180,6 +180,20 @@ patches:
     commit_message: 'fix(ssl): stop one connection''s TLS error surfacing on another'
     requested_by: 47
 
+  # Upstream opens two modals for an admin right after login: a new-release notice
+  # and a monthly Open Collective appeal with a 15-second countdown. The fork's
+  # operator already contributes, so both stay off; Settings > Updates still shows
+  # a new release, and the footer's Donate link and the sponsor logos stay.
+  # `internal`: upstream funds itself through exactly these notices.
+  - name: no-login-nags
+    branch: feat/no-login-nags
+    base: main
+    kind: internal
+    upstream_pr:
+    summary: 'No update or donation popup after login; a new release still shows under Settings > Updates'
+    commit_message: 'feat(web): skip the update and donation popups after login'
+    requested_by: 52
+
 generated_files:
   - path: web/index.html
     rebuild: web/Dev/build.sh
