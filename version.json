@@ -375,6 +375,7 @@
     "web/src/cr_nodestore.js",
     "web/src/cr_whatif.js",
     "web/src/create_modals.js",
+    "web/src/group_snapshots.js",
     "web/src/dashboard.js",
     "web/src/datacenter.js",
     "web/src/hyperv.js",
