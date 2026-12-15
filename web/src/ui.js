@@ -1370,7 +1370,7 @@
         // LW: Simple toast - auto-closes after 3s
         // tried 5s but users complained it was too long
         // LW Dec 2026 - sticky: no timer, it goes with its close button only
-        function Toast({ title, message, type = 'success', onClose, sticky = false }) {
+        function Toast({ message, type = 'success', onClose, sticky = false }) {
             const { t } = useTranslation();
             // An error waits for a person. Three seconds is long enough to notice that
             // something went wrong and far too short to read why — and why is the only
@@ -1386,8 +1386,8 @@
             return(
                 <div role={sticky ? 'alert' : undefined} data-toast-sticky={sticky ? '' : undefined} style={sticky ? { maxWidth: 480 } : undefined}
                     className={`toast-enter flex items-start gap-3 px-4 py-3 rounded-lg border max-w-md ${
-                    type === 'success'
-                        ? 'bg-green-500/10 border-green-500/30 text-green-400'
+                    type === 'success' 
+                        ? 'bg-green-500/10 border-green-500/30 text-green-400' 
                         : type === 'error'
                         ? 'bg-red-500/10 border-red-500/30 text-red-400'
                         : 'bg-proxmox-orange/10 border-proxmox-orange/30 text-proxmox-orange'
@@ -1395,15 +1395,13 @@
                     <span className="shrink-0 mt-0.5">
                         {type === 'success' ? <Icons.Check /> : type === 'error' ? <Icons.X /> : <Icons.Activity />}
                     </span>
-                    <span className="text-sm min-w-0">
-                        {title && <span className="font-medium block">{title}</span>}
-                        {/* Wrapped rather than truncated: a reason that is cut off
-                            is a reason nobody can act on, and these run to a sentence. */}
-                        <span className={`block break-all${title ? ' opacity-90' : ' font-medium'}`}>{message}</span>
-                    </span>
-                    <button type="button" onClick={onClose}
-                            aria-label="Dismiss" data-toast-close=""
-                            className="shrink-0 ml-1 opacity-60 hover:opacity-100 leading-none">×</button>
+                    {/* Wrapped rather than truncated: a reason that is cut off is a reason
+                        nobody can act on, and these run to a sentence. */}
+                    <span className="text-sm font-medium min-w-0 block break-all">{message}</span>
+                    {/* every toast can be closed: an error has no timer and waits for this */}
+                    <button type="button" onClick={onClose} className="shrink-0 ml-1 opacity-60 hover:opacity-100 leading-none" aria-label={t('close')} data-toast-close="">
+                        <Icons.X />
+                    </button>
                 </div>
             );
         }

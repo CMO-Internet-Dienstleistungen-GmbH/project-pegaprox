@@ -16,10 +16,19 @@ The cause is one function signature and forty call sites that do not match it:
 Both shapes are read now. Read out of the source because the handler lives in a component
 this suite cannot mount — and the alternative is no guard at all on a fault that made
 every error in the product unreadable.
+
+Upstream fixed the three-argument half itself in v1.6.0 (PR #1288: "title: detail"), so
+this patch now carries only what upstream still lacks: an error toast stays until it is
+closed, every toast has a close button, and a long reason wraps.
 """
 
+import json
 import os
 import re
+import shutil
+import subprocess
+
+import pytest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -29,40 +38,72 @@ def _read(*parts):
         return handle.read()
 
 
-def test_add_toast_reads_the_three_argument_form():
+def _add_toast_body():
     dashboard = _read('web', 'src', 'dashboard.js')
     start = dashboard.index('const addToast = ')
-    body = dashboard[start:dashboard.index('const removeToast', start)]
+    return dashboard[start:dashboard.index('const removeToast', start)]
 
-    assert 'third' in body, (
-        'addToast still takes two parameters, so every three-argument call loses its '
-        'message into the type slot')
-    assert 'title' in body and 'message' in body
+
+def _toast_component():
+    ui = _read('web', 'src', 'ui.js')
+    toast = ui[ui.index('function Toast('):]
+    return toast[:toast.index('\n        }')]
+
+
+def test_add_toast_reads_the_three_argument_form():
+    # Upstream reads this shape itself since v1.6.0 (PR #1288, "title: detail"), which is the
+    # half of this patch it no longer has to carry. Kept as a check that it stays that way.
+    body = _add_toast_body()
+    assert 'typeAfterDetail' in body and 'message = `${message}: ${type}`' in body, (
+        'addToast no longer reads the three-argument form, so the reason lands in the '
+        'type slot again')
+
+
+def test_add_toast_keeps_the_reason_and_the_error_when_run():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is not installed')
+    script = """
+    let toasts = [];
+    const setToasts = (f) => { toasts = f(toasts); };
+    const timers = [];
+    const setTimeout = (fn, ms) => timers.push(ms);
+    %s
+    addToast('Migration failed', 'target storage is full', 'error');
+    addToast('Saved', 'success');
+    addToast('Look here', { type: 'warning', sticky: true });
+    console.log(JSON.stringify({
+        toasts: toasts.map(({ message, type, sticky }) => ({ message, type, sticky })),
+        timers }));
+    """ % _add_toast_body().rstrip()
+    res = subprocess.run([node, '-e', script], capture_output=True, text=True, timeout=30)
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout)
+    assert out['toasts'] == [
+        {'message': 'Migration failed: target storage is full', 'type': 'error', 'sticky': False},
+        {'message': 'Saved', 'type': 'success', 'sticky': False},
+        {'message': 'Look here', 'type': 'warning', 'sticky': True},
+    ]
+    # the error waits a day, the success leaves after five seconds, the sticky one has no timer
+    assert out['timers'] == [86400000, 5000]
 
 
 def test_an_error_is_not_taken_away_before_it_can_be_read():
-    dashboard = _read('web', 'src', 'dashboard.js')
-    start = dashboard.index('const addToast = ')
-    body = dashboard[start:dashboard.index('const removeToast', start)]
-    assert "type === 'error' ? 86400000 : 5000" in body, (
+    assert "type === 'error' ? 86400000 : 5000" in _add_toast_body(), (
         'an error toast still disappears on the five second timer; it is the one kind '
         'somebody has to read and act on')
 
-    ui = _read('web', 'src', 'ui.js')
-    toast = ui[ui.index('function Toast('):]
-    toast = toast[:toast.index('\n        }')]
+    toast = _toast_component()
     assert "if (type === 'error') return;" in toast
-    assert 'onClose' in toast and 'aria-label="Dismiss"' in toast, (
+    assert 'onClick={onClose}' in toast and 'data-toast-close' in toast, (
         'an error that does not time out needs a way to be dismissed')
+    assert '{sticky && (' not in toast, (
+        'the close button is only there for sticky toasts again, and an error is not sticky')
 
 
-def test_the_component_renders_both_halves():
-    ui = _read('web', 'src', 'ui.js')
-    toast = ui[ui.index('function Toast('):]
-    toast = toast[:toast.index('\n        }')]
-    assert re.search(r'function Toast\(\{\s*title,\s*message', toast), (
-        'the component no longer takes a title, so the three-argument calls lose it again')
-    assert '{message}' in toast
+def test_a_long_reason_wraps_instead_of_being_cut_off():
+    toast = _toast_component()
+    assert '{message}' in toast and 'break-all' in toast and 'max-w-md' in toast
 
 
 def test_the_call_sites_that_prompted_this_are_still_the_common_shape():

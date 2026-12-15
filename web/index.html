@@ -7577,9 +7577,11 @@ return/*#__PURE__*/React.createElement("a",{href:"mailto:sponsor@pegaprox.com?su
 // LW: Simple toast - auto-closes after 3s
 // tried 5s but users complained it was too long
 // LW Dec 2026 - sticky: no timer, it goes with its close button only
-function Toast({message,type='success',onClose,sticky=false}){const{t}=useTranslation();useEffect(()=>{if(sticky)return undefined;const timer=setTimeout(onClose,3000);// 3000ms = 3s
-return()=>clearTimeout(timer);},[onClose,sticky]);// NS: ternary hell but it works lol
-return/*#__PURE__*/React.createElement("div",{role:sticky?'alert':undefined,"data-toast-sticky":sticky?'':undefined,style:sticky?{maxWidth:480}:undefined,className:`toast-enter flex items-center gap-3 px-4 py-3 rounded-lg border ${type==='success'?'bg-green-500/10 border-green-500/30 text-green-400':type==='error'?'bg-red-500/10 border-red-500/30 text-red-400':'bg-proxmox-orange/10 border-proxmox-orange/30 text-proxmox-orange'}`},type==='success'?/*#__PURE__*/React.createElement(Icons.Check,null):type==='error'?/*#__PURE__*/React.createElement(Icons.X,null):/*#__PURE__*/React.createElement(Icons.Activity,null),/*#__PURE__*/React.createElement("span",{className:"text-sm font-medium"},message),sticky&&/*#__PURE__*/React.createElement("button",{type:"button",onClick:onClose,className:"shrink-0 opacity-70 hover:opacity-100","aria-label":t('close'),"data-toast-close":""},/*#__PURE__*/React.createElement(Icons.X,null)));}// Node Alert Banner - shows critical alerts when nodes go offline
+function Toast({message,type='success',onClose,sticky=false}){const{t}=useTranslation();// An error waits for a person. Three seconds is long enough to notice that
+// something went wrong and far too short to read why — and why is the only
+// part worth showing. Everything else still clears itself.
+useEffect(()=>{if(sticky)return undefined;if(type==='error')return;const timer=setTimeout(onClose,5000);return()=>clearTimeout(timer);},[onClose,sticky,type]);// NS: ternary hell but it works lol
+return/*#__PURE__*/React.createElement("div",{role:sticky?'alert':undefined,"data-toast-sticky":sticky?'':undefined,style:sticky?{maxWidth:480}:undefined,className:`toast-enter flex items-start gap-3 px-4 py-3 rounded-lg border max-w-md ${type==='success'?'bg-green-500/10 border-green-500/30 text-green-400':type==='error'?'bg-red-500/10 border-red-500/30 text-red-400':'bg-proxmox-orange/10 border-proxmox-orange/30 text-proxmox-orange'}`},/*#__PURE__*/React.createElement("span",{className:"shrink-0 mt-0.5"},type==='success'?/*#__PURE__*/React.createElement(Icons.Check,null):type==='error'?/*#__PURE__*/React.createElement(Icons.X,null):/*#__PURE__*/React.createElement(Icons.Activity,null)),/*#__PURE__*/React.createElement("span",{className:"text-sm font-medium min-w-0 block break-all"},message),/*#__PURE__*/React.createElement("button",{type:"button",onClick:onClose,className:"shrink-0 ml-1 opacity-60 hover:opacity-100 leading-none","aria-label":t('close'),"data-toast-close":""},/*#__PURE__*/React.createElement(Icons.X,null)));}// Node Alert Banner - shows critical alerts when nodes go offline
 // fix for #184 - banner was not showing on first load
 // NS: Now filters by cluster_id to only show alerts for current cluster
 function NodeAlertBanner({alerts,onDismiss,currentClusterId}){const{t}=useTranslation();// Filter alerts to only show ones for the current cluster
@@ -15254,8 +15256,10 @@ const wantedClusterRef=useRef((()=>{try{return new URLSearchParams(window.locati
 const addToast=(message,type='success',typeAfterDetail)=>{let sticky=false;if(type&&typeof type==='object'){sticky=type.sticky===true;type=type.type||'warning';}if(typeAfterDetail){if(type)message=`${message}: ${type}`;type=typeAfterDetail;}const id=Date.now()+Math.random();// the same message twice at once says nothing new (authFetch and its caller
 // both report a standby refusal, #625). The newer one replaces the older and
 // gets its own full lifetime, so a retry that fails the same way still shows.
-setToasts(prev=>[...prev.filter(x=>x.message!==message||x.type!==type),{id,message,type,sticky}]);if(sticky)return;// auto remove after 5 seconds
-setTimeout(()=>{setToasts(prev=>prev.filter(t=>t.id!==id));},5000);};const removeToast=id=>{setToasts(prev=>prev.filter(toast=>toast.id!==id));};// the words for a standby refusal (#625), fresh every render for the language.
+setToasts(prev=>[...prev.filter(x=>x.message!==message||x.type!==type),{id,message,type,sticky}]);if(sticky)return;// An error stays until it is dismissed (a day, in practice): it is the one kind
+// somebody has to read and usually act on, and five seconds is not enough for a
+// sentence that names a host, a volume and a reason.
+setTimeout(()=>{setToasts(prev=>prev.filter(t=>t.id!==id));},type==='error'?86400000:5000);};const removeToast=id=>{setToasts(prev=>prev.filter(toast=>toast.id!==id));};// the words for a standby refusal (#625), fresh every render for the language.
 // The active out of reach has its own, and a console refused on a forwarding
 // standby too. Either answer may mean forwarding just changed, so the banner and
 // the buttons are read again. A member that serves users is the active instance

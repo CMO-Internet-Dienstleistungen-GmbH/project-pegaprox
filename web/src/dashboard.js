@@ -16329,38 +16329,25 @@
             useEffect(() => { vmwareSelectedVmRef.current = vmwareSelectedVm; }, [vmwareSelectedVm]);
             useEffect(() => { vmwareSelectedMigrationRef.current = vmwareSelectedMigration; }, [vmwareSelectedMigration]);
 
-            // Two call shapes are in use across this app and only one of them worked.
-            //
-            //   addToast('Saved', 'success')                      2 arguments
-            //   addToast('Error', err.error, 'error')             3 arguments
-            //
-            // The second is used at forty call sites, and every one of them lost its
-            // message: `err.error` arrived in the `type` slot and was dropped, leaving a
-            // toast that said "Error" and nothing else. Reported from a migration that
-            // would not start, the server's reason was there, in the response, and the
-            // operator could not see it.
-            //
-            // Both shapes are read now rather than one of them being rewritten at forty
-            // places, because the next call site will be written in whichever style its
-            // neighbours use.
-            // LW Dec 2026 (upstream) - type may be { type, sticky }: a sticky toast stays until it is
-            // closed, for a warning that must not go by unread (a snapshot inside a qcow2 on OCFS2)
+            // JB Nov 2026 - the EVPN and ESXi views call this with (title, detail, type): the detail ended up as
+            // the type, so the reason a server gave was never shown and every toast came out in the info colour
+            // LW Dec 2026 - type may be { type, sticky }: a sticky toast stays until it is closed, for a
+            // warning that must not go by unread (a snapshot inside a qcow2 on OCFS2)
             const addToast = (message, type = 'success', typeAfterDetail) => {
                 let sticky = false;
                 if (type && typeof type === 'object') {
                     sticky = type.sticky === true;
                     type = type.type || 'warning';
                 }
-                // the three-argument shape: addToast('Error', err.error, 'error'). The first is the
-                // title and the second the reason, shown as two lines rather than run together.
-                let title = '';
-                if (typeAfterDetail !== undefined) { title = message; message = type; type = typeAfterDetail || 'success'; }
+                if (typeAfterDetail) {
+                    if (type) message = `${message}: ${type}`;
+                    type = typeAfterDetail;
+                }
                 const id = Date.now() + Math.random();
                 // the same message twice at once says nothing new (authFetch and its caller
                 // both report a standby refusal, #625). The newer one replaces the older and
                 // gets its own full lifetime, so a retry that fails the same way still shows.
                 setToasts(prev => [...prev.filter(x => x.message !== message || x.type !== type), { id, message, type, sticky }]);
-                if (title) setToasts(prev => prev.map(x => x.id === id ? { ...x, title } : x));
                 if (sticky) return;
                 // An error stays until it is dismissed (a day, in practice): it is the one kind
                 // somebody has to read and usually act on, and five seconds is not enough for a
@@ -22975,7 +22962,7 @@
                     React.createElement(BulkMigrateRuns, { key: 'bulk-runs', authFetch, openId: bulkRunOpen, onOpen: setBulkRunOpen,
                         tick: bulkRunsTick, canAct: !haReadOnly, onSettled: bulkRunSettled }),
                     toasts.map(toast =>
-                        React.createElement(Toast, { key: toast.id, title: toast.title, message: toast.message, type: toast.type, sticky: toast.sticky, onClose: () => removeToast(toast.id) })
+                        React.createElement(Toast, { key: toast.id, message: toast.message, type: toast.type, sticky: toast.sticky, onClose: () => removeToast(toast.id) })
                     )
                 ),
                 document.body
