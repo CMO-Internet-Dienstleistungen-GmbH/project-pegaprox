@@ -164,7 +164,9 @@ def test_runtime_the_author_columns_follow_the_author_patch(open_app):
     assert app.errors == []
 
 
-@pytest.mark.parametrize('layout', ['corporate', 'modern'])
+# Classic Corporate opens Corporate Redesigned since upstream 1.6 (RETIRED_LAYOUTS in
+# contexts.js), so Modern is the layout left to hold the counterproof.
+@pytest.mark.parametrize('layout', ['modern'])
 def test_runtime_other_layouts_keep_their_group_view(open_app, layout):
     app = open_app(layout=layout)
     page = app.page
