@@ -2808,19 +2808,6 @@
             // Sync with initialType when modal opens with different type
             useEffect(() => {
                 if (isOpen) setConnectionType(initialType);
-                // Fork patch #15 — a form that opens fresh opens EMPTY.
-                //
-                // This dialog stays mounted; `isOpen` only hides it. Nothing reset the
-                // fields, so whatever was typed last time was still in them the next time
-                // it opened — and after a Re-configure that is another host's name, address
-                // and account, one Save away from being registered a second time. Reset
-                // first, then let the reconfigure branch below fill what it means to fill.
-                if (isOpen && !reconfigureConfig) {
-                    setConfig(emptyProxmoxConfig());
-                    setXcpConfig(emptyXcpConfig());
-                    setHyperVConfig({ ...HYPERV_DEFAULT_CONFIG });
-                    setShowSshSettings(false);
-                }
                 // #256: pre-fill config for re-configure
                 if (isOpen && reconfigureConfig) {
                     setConnectionType(reconfigureConfig.cluster_type || 'proxmox');
@@ -2879,6 +2866,7 @@
                 setXcpConfig(emptyXcpConfig());
                 setPbsConfig(emptyPbsConfig());
                 setVmwConfig(emptyVmwareConfig());
+                setHyperVConfig({ ...HYPERV_DEFAULT_CONFIG }); // Fork patch #15
                 setShowSshSettings(false);
                 setShowPbsSshSettings(false);
                 setShowRoleRecipe(false);
