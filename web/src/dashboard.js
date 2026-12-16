@@ -22953,9 +22953,8 @@
                         : `${API_URL}/clusters/${cId}/vms/${resource.node}/${resource.type}/${resource.vmid}/${action}`;
                     // LW Dec 2026 (#806) - a copy Site Recovery detached and a replica start only when asked
                     // twice; the copy a failover left at the source does not start from here at all
-                    const response = hypervGuest
-                        ? await authFetch(actionUrl, { method: 'POST' })
-                        : await authFetch(actionUrl, { method: 'POST' }).then(r => srStartAgain(r, actionUrl, t, authFetch));
+                    // (Fork patch #15: a Hyper-V guest has no Site Recovery copy to ask about)
+                    const response = await authFetch(actionUrl, { method: 'POST' }).then(r => hypervGuest ? r : srStartAgain(r, actionUrl, t, authFetch));
 
                     if (response && response.ok) {
                         addToast(`${action} ${t('successful') || 'successful'}: ${resource.name || resource.vmid}`);
@@ -32289,7 +32288,7 @@
                                                                     <select value={vmwareMigrateForm.target_cluster} onChange={e => {
                                                                         setVmwareMigrateForm({...vmwareMigrateForm, target_cluster: e.target.value, target_node: '', target_storage: ''});
                                                                     }} className="w-full px-3 py-2 bg-proxmox-dark border border-proxmox-border rounded-lg text-white text-sm">
-                                                                        <option value="">{t('xhmSelectCluster') || 'Select cluster...'}</option>
+                                                                        <option value="">{t('selectCluster') || 'Select cluster...'}</option>
                                                                         {(vmwareMigrationPlan.targets || []).map(t => (
                                                                             <option key={t.cluster_id} value={t.cluster_id}>{t.cluster_name}</option>
                                                                         ))}
@@ -33899,7 +33898,7 @@
                                                             setXhmForm({...xhmForm, source_cluster: e.target.value, source_node: '', source_vmid: ''});
                                                             setXhmPlan(null);
                                                         }} className="w-full px-3 py-2 bg-proxmox-dark border border-proxmox-border rounded-lg text-white text-sm">
-                                                            <option value="">{t('xhmSelectCluster') || 'Select cluster...'}</option>
+                                                            <option value="">{t('selectCluster') || 'Select cluster...'}</option>
                                                             {clusters.filter(c => c.connected).map(c => {
                                                                 return <option key={c.id} value={c.id}>{c.display_name || c.name} ({hvLabel(hvType(c))})</option>;
                                                             })}
@@ -33912,7 +33911,7 @@
                                                             setXhmForm({...xhmForm, target_cluster: e.target.value, target_node: '', target_storage: ''});
                                                             setXhmPlan(null);
                                                         }} className="w-full px-3 py-2 bg-proxmox-dark border border-proxmox-border rounded-lg text-white text-sm">
-                                                            <option value="">{t('xhmSelectCluster') || 'Select cluster...'}</option>
+                                                            <option value="">{t('selectCluster') || 'Select cluster...'}</option>
                                                             {clusters.filter(c => c.connected && c.id !== xhmForm.source_cluster).map(c => {
                                                                 const srcCluster = allClusters.find(x => x.id === xhmForm.source_cluster);
                                                                 const srcHv = hvType(srcCluster);
@@ -34234,16 +34233,18 @@
                                                                         <span className="text-xs w-44 shrink-0 leading-4">
                                                                             <span className="text-gray-400 block truncate"
                                                                                   title={net.switch_name || net.bridge || ''}>
-                                                                                {net.bridge || net.switch_name || `net${i}`}
+                                                                                {net.bridge || net.switch_name || net.network || `net${i}`}
                                                                             </span>
+                                                                            {hvIsHyperVPlan(xhmPlan) && (
                                                                             <span className="text-[10px] text-gray-600 block truncate font-mono"
                                                                                   title={[net.name, net.mac_address].filter(Boolean).join(' · ')}>
                                                                                 {hvAdapterLabel(net, i, t)}
                                                                             </span>
+                                                                            )}
                                                                         </span>
                                                                         <span className="text-gray-600">→</span>
                                                                         {hvTargetsProxmox(xhmPlan.direction) ? (
-                                                                            <select value={xhmForm.network_map[hvAdapterKey(net, i)] || ''} onChange={e => setXhmForm({...xhmForm, network_map: {...xhmForm.network_map, [hvAdapterKey(net, i)]: e.target.value}})} className="flex-1 px-2 py-1 bg-proxmox-dark border border-proxmox-border rounded text-white text-xs">
+                                                                            <select value={xhmForm.network_map[hvIsHyperVPlan(xhmPlan) ? hvAdapterKey(net, i) : (net.network || net.bridge || String(i))] || ''} onChange={e => setXhmForm({...xhmForm, network_map: {...xhmForm.network_map, [hvIsHyperVPlan(xhmPlan) ? hvAdapterKey(net, i) : (net.network || net.bridge || String(i))]: e.target.value}})} className="flex-1 px-2 py-1 bg-proxmox-dark border border-proxmox-border rounded text-white text-xs">
                                                                                 {/* A Hyper-V import maps every adapter explicitly and blocks until it does,
                                                                                     so naming a bridge here would show a choice that was never made - the
                                                                                     value is empty, and the list below says so in the same breath. The
