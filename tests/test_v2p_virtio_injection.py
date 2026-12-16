@@ -64,6 +64,10 @@ def node_calls(monkeypatch):
         for needle, reply in answers.items():
             if needle in haystack:
                 return reply
+        # Since upstream 1.6.0 every package check goes through _ensure_node_packages, which
+        # reads a verdict line; a node that says nothing is "could not check", not "present".
+        if 'echo PRESENT' in cmd:
+            return 0, 'PRESENT\n', ''
         return 0, '', ''
 
     monkeypatch.setattr(v2p, '_pve_node_exec', fake_exec)
@@ -100,12 +104,12 @@ def test_the_tool_probe_does_not_wait_for_qemu_nbd(node_calls):
 def test_the_hivex_shell_the_version_probe_uses_is_installed(node_calls):
     # Without hivexsh the script reads no ProductName and no CurrentBuildNumber, the
     # build table matches nothing, and every guest silently gets the w11/amd64 drivers.
-    calls, answers = node_calls
-    answers["import hivex"] = (1, '', '')
-    answers['apt-get install'] = (1, '', '')
+    calls, _answers = node_calls
 
     v2p._inject_virtio_drivers(_Manager(), _Task())
-    assert 'libhivex-bin' in _apt_command(calls)
+    # since upstream 1.6.0 it has a check and apt run of its own (the 'virtio_build'
+    # feature), asked once the required tools are there
+    assert any('libhivex-bin' in cmd for cmd in calls if 'apt-get install' in cmd)
 
 
 def test_a_missing_hivex_shell_does_not_abort_a_migration_that_used_to_work(node_calls):
@@ -578,6 +582,9 @@ class TestTheHibernationOnlyModeReachesItsOwnWork:
                 return 0, '/dev/zvol/vmstorage/vm-120-disk-0', ''
             if 'pvesm status' in command:
                 return 0, 'zfspool', ''
+            # the package checks of _ensure_node_packages (upstream 1.6.0) read a verdict line
+            if 'echo PRESENT' in command:
+                return 0, 'PRESENT\n', ''
             return 0, '', ''
 
         task = MagicMock()
