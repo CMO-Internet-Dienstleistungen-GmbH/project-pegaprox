@@ -2038,6 +2038,23 @@ def _smart_history_restored(restored, live, may_change):
     return changes
 
 
+def _read_hyperv_default_vlan(raw):
+    """Validate the fallback VLAN for Hyper-V imports. Returns (value, error).
+
+    Fork patch #15. Hyper-V leaves an adapter untagged whenever the physical switch port
+    does the tagging, so an adapter with no VLAN on the source usually means "the operator
+    knows which one", not "untagged". This is the value the migration wizard prefills in
+    that case; 0 turns the fallback off and lets such an adapter arrive untagged.
+    """
+    try:
+        vlan = int(raw or 0)
+    except (TypeError, ValueError):
+        return None, 'hyperv_default_vlan must be a number'
+    if vlan and not 1 <= vlan <= 4094:
+        return None, 'hyperv_default_vlan must be 0, or between 1 and 4094'
+    return vlan, None
+
+
 @bp.route('/api/settings/server', methods=['POST'])
 @require_auth(perms=['admin.settings'])
 def update_server_settings():
@@ -2546,6 +2563,14 @@ def update_server_settings():
             refused = _refuse_confined_settings()
             if refused:
                 return refused
+            # Fork patch #15 — the settings page posts form-data, so the Hyper-V default
+            # VLAN has to be read here too. Same helper as the JSON branch above: two
+            # readings of one setting is how they end up disagreeing.
+            if 'hyperv_default_vlan' in request.form:
+                vlan, error = _read_hyperv_default_vlan(request.form.get('hyperv_default_vlan'))
+                if error:
+                    return jsonify({'error': error}), 400
+                settings['hyperv_default_vlan'] = vlan
             domain = request.form.get('domain', '')
             port = request.form.get('port', '5000')
             # MK Nov 2026 - no fallback for this one: 0 opens port 80 where that is allowed, so

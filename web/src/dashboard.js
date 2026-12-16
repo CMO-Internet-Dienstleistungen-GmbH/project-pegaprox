@@ -295,6 +295,15 @@
                     'portalreboot': 'Portal: Reboot', 'portalsnapshot': 'Portal: Snapshot',
                     'portalrollback': 'Portal: Rollback', 'portalpassword': 'Portal: Password',
                     'portalvmcreate': 'Portal: VM Create',
+                    // Fork: calls PegaProx makes to a Hyper-V host
+                    'hv_host_facts': t('hvTaskHostFacts'), 'hv_verify': t('hvTaskVerify'),
+                    'hv_inventory': t('hvTaskInventory'), 'hv_detail': t('hvTaskDetail'),
+                    'hv_image_facts': t('hvTaskImageFacts'), 'hv_inspect': t('hvTaskInspect'),
+                    'hv_state': t('hvTaskState'), 'hv_merge_state': t('hvTaskMergeState'),
+                    'hv_disk_chain': t('hvTaskDiskChain'), 'hv_iso_list': t('hvTaskIsoList'),
+                    'hv_safety_check': t('hvTaskSafetyCheck'), 'hv_start': t('hvTaskStart'),
+                    'hv_shutdown': t('hvTaskShutdown'), 'hv_checkpoint_remove': t('hvTaskCheckpointRemove'),
+                    'hv_iso_mount': t('hvTaskIsoMount'), 'hv_iso_eject': t('hvTaskIsoEject'),
                 };
                 return types[type] || type;
             };
@@ -22933,10 +22942,20 @@
                 // LW: Feb 2026 - track task for corporate panel
                 const taskId = addRecentTask(`${action} VM`, resource.name || `VM ${resource.vmid}`, 'running');
                 try {
-                    const actionUrl = `${API_URL}/clusters/${cId}/vms/${resource.node}/${resource.type}/${resource.vmid}/${action}`;
+                    // Fork patch #15 — a Hyper-V guest is powered through its own routes.
+                    // The Proxmox path below addresses an API this host does not have, and
+                    // the vocabulary is deliberately shorter: start and an orderly shutdown,
+                    // no reset and no pulling the power, because a migration source must not
+                    // be left in the state an unexpected outage leaves it in.
+                    const hypervGuest = hvType(allClusters.find(c => c.id === cId)) === 'hyperv';
+                    const actionUrl = hypervGuest
+                        ? `${API_URL}/hyperv/${cId}/vms/${resource.vmid}/${action === 'stop' ? 'shutdown' : action}`
+                        : `${API_URL}/clusters/${cId}/vms/${resource.node}/${resource.type}/${resource.vmid}/${action}`;
                     // LW Dec 2026 (#806) - a copy Site Recovery detached and a replica start only when asked
                     // twice; the copy a failover left at the source does not start from here at all
-                    const response = await authFetch(actionUrl, { method: 'POST' }).then(r => srStartAgain(r, actionUrl, t, authFetch));
+                    const response = hypervGuest
+                        ? await authFetch(actionUrl, { method: 'POST' })
+                        : await authFetch(actionUrl, { method: 'POST' }).then(r => srStartAgain(r, actionUrl, t, authFetch));
 
                     if (response && response.ok) {
                         addToast(`${action} ${t('successful') || 'successful'}: ${resource.name || resource.vmid}`);

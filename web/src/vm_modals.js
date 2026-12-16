@@ -1726,7 +1726,12 @@
         }
 
         // LW: Feb 2026 - Corporate VM Detail View (experimental)
-        function CorporateVmDetailView({ vm, clusterId, clusterType = 'proxmox', clusterName, onAction, onOpenConsole, onOpenSpice, onOpenConfig, onBack, onMigrate, onClone, onForceStop, onDelete, onCrossClusterMigrate, showCrossCluster, actionLoading, onShowMetrics, addToast, backupStatus, backupFor, crNav, crOpen, crKind, crNodeVersion }) {
+        function CorporateVmDetailView({ vm, clusterId, clusters, clusterType = 'proxmox', clusterName, onAction, onOpenConsole, onOpenSpice, onOpenConfig, onBack, onMigrate, onClone, onForceStop, onDelete, onCrossClusterMigrate, onHypervMigrate, showCrossCluster, actionLoading, onShowMetrics, addToast, backupStatus, backupFor, crNav, crOpen, crKind, crNodeVersion }) {
+            // Fork patch #15 — a Hyper-V guest is moved to Proxmox, not between Proxmox
+            // nodes. It gets one entry here in place of the ones below, which address an
+            // API its host does not have.
+            const isHypervSource = typeof hvType === 'function'
+                && hvType((clusters || []).find(c => c.id === clusterId)) === 'hyperv';
             const { t } = useTranslation();
             const { getAuthHeaders, haReadOnly, haStandby, haConsolesElsewhere } = useAuth();
             const { isCorpRedesigned } = useLayout();

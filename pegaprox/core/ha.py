@@ -435,6 +435,8 @@ LOCAL_TABLES = (
     # the ESXi migrations this instance ran and their logs: a run lives in the process that
     # started it, and a standby reads them from the active (#1278)
     'v2p_migration_runs', 'v2p_migration_log',
+    # the state of a Hyper-V migration that runs in this process, and the claim that keeps two apart
+    'hyperv_migrations', 'hyperv_migration_claims',
 )
 
 # server_settings keys that describe this host, not the deployment

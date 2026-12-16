@@ -386,6 +386,9 @@ EXITS = {
     ('pegaprox/core/xhm.py', '_is_block_device', 'ssh-exec'): (1, 'client'),
     ('pegaprox/core/xhm.py', '_rbd_block_device', 'ssh-exec'): (1, 'client'),
     ('pegaprox/core/xhm.py', '_rbd_unmap', 'ssh-exec'): (1, 'client'),
+    # Hyper-V migrations: the node session wraps a client from xhm._connect_ssh, which is guarded
+    ('pegaprox/core/hyperv_xhm.py', '_Node.run', 'ssh-exec'): (1, 'client'),
+    ('pegaprox/core/hyperv_xhm.py', '_Node.run_with_progress', 'ssh-exec'): (1, 'client'),
     ('pegaprox/core/xhm.py', '_run_esxi_to_xcpng', 'subprocess'): (2, 'local'),
     ('pegaprox/core/incremental_repl.py', '_relay_pipe', 'ssh-exec'): (2, 'client'),
     ('pegaprox/core/incremental_repl.py', '_relay_pipe._slurp', 'ssh-exec'): (1, 'client'),
@@ -464,6 +467,8 @@ EXITS = {
     ('pegaprox/background/site_recovery.py', '_fire_webhook', 'http-direct'): (1, 'external'),
     # whether a host of a cluster answers its API port at all, without a login (#806)
     ('pegaprox/background/sr_fence.py', 'answers.one', 'http-direct'): (1, 'read'),
+    # which virtio-win release is current, asked of its publisher
+    ('pegaprox/core/hyperv_drivers.py', 'refresh_current_release', 'http-urllib'): (1, 'external'),
     ('pegaprox/utils/webhooks.py', '_post_ntfy', 'http-direct'): (1, 'external'),
     ('pegaprox/utils/webhooks.py', 'send_to_channel', 'http-direct'): (1, 'external'),
     ('plugins/notifications/__init__.py', '_send_ntfy', 'http-direct'): (1, 'external'),
@@ -562,9 +567,11 @@ def test_the_inventory_counts_what_the_report_says():
     # process, 162 (function, kind) pairs in 147 functions; 44 of them guarded at the
     # exit and 88 execs on a client from a guarded factory. No route relies on the write gate
     # alone any more
-    assert sum(n for n, _v in EXITS.values()) == 254 and len(EXITS) == 162
-    assert len({(f, q) for f, q, _k in EXITS}) == 147
-    assert by['guard'] == 44 and by['client'] == 88
+    # Hyper-V patch (#15): three more exits, two of them execs on a guarded client, one the
+    # publisher's release list
+    assert sum(n for n, _v in EXITS.values()) == 257 and len(EXITS) == 165
+    assert len({(f, q) for f, q, _k in EXITS}) == 150
+    assert by['guard'] == 44 and by['client'] == 90
 
 
 @pytest.mark.parametrize('key', sorted(k for k, v in EXITS.items() if v[1] == 'guard'),
@@ -832,6 +839,11 @@ AUTOMATIONS = {
     # the group's virtual IP: its tick, its probes and, in manual mode, a look at the group
     # (watch_once). It changes an address of this host by the lease and nothing of a cluster
     ('pegaprox/core/ha_vip.py', '_spawn'): (1, 'lease'),
+    ('pegaprox/core/hyperv_cluster.py', 'load_hyperv_sources'): (1, 'read'),
+    ('pegaprox/core/hyperv_drivers.py', 'refresh_in_background'): (1, 'read'),
+    ('pegaprox/core/hyperv_inventory.py', '_spawn'): (1, 'read'),
+    # writes to the target node, so it asks for the lease at each exit like a migration does
+    ('pegaprox/core/hyperv_xhm.py', 'retry_driver_injection'): (1, 'job'),
     ('pegaprox/api/vms.py', 'cross_cluster_migrate_api'): (1, 'job'),
     ('pegaprox/api/vmware.py', 'start_vmware_migration'): (1, 'job'),
     # a guest of an ESXi bulk run, started as the single route starts one

@@ -14,7 +14,6 @@ import subprocess
 
 import pytest
 
-from pegaprox.core import virtio_firstboot as fb
 from test_virtio_injection_node_prereqs_824 import _injection_node_script
 from pegaprox.core import v2p_winprep
 
