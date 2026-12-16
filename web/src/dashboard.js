@@ -12725,7 +12725,7 @@
                                     return (
                                         <div key={fw.id} className="bg-proxmox-card border border-proxmox-border rounded-xl p-4 flex flex-col gap-2">
                                             <div className="flex items-start justify-between gap-2">
-                                                <p className="text-xs text-gray-400 leading-4">{fw.name}</p>
+                                                <p className="text-xs text-gray-400 leading-tight">{fw.name}</p>
                                                 {fw.informational && (
                                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30" title={fw.note || ''}>info</span>
                                                 )}
@@ -12738,7 +12738,7 @@
                                                 </p>
                                             )}
                                             {fw.note && (
-                                                <p className="text-[10px] text-yellow-400/80 leading-4">⚠ {fw.note}</p>
+                                                <p className="text-[10px] text-yellow-400/80 leading-tight" title={fw.note}>⚠ {fw.note.slice(0, 80)}{fw.note.length > 80 ? '…' : ''}</p>
                                             )}
                                             <button
                                                 onClick={() => downloadFrameworkReport(fw)}
@@ -12773,7 +12773,7 @@
                                     next to each node and nothing else, which reads as broken rather
                                     than as unconfigured. */}
                                 {clusterErr && (
-                                    <div className="mb-4 rounded-lg border border-yellow-500/30 bg-yellow-500/10 p-4">
+                                    <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/5 p-4">
                                         <div className="flex items-start gap-3">
                                             <Icons.AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
                                             <div className="min-w-0">
@@ -27767,7 +27767,7 @@
                                                                         </div>
                                                                         <div className="flex-1 min-w-0">
                                                                             <div className="flex items-center gap-2 flex-wrap">
-                                                                                <span className={`text-xs font-mono px-1.5 py-0.5 rounded ${source === 'cis' ? 'text-blue-400 bg-blue-500/10' : source === 'lynis' ? 'text-purple-400 bg-purple-500/10' : source === 'pega' ? 'text-orange-400 bg-orange-500/10' : 'text-amber-400 bg-yellow-500/10'}`}>{source === 'cis' ? 'CIS' : source === 'lynis' ? 'Lynis' : source === 'pega' ? 'PegaProx' : 'STIG'} {info.ref}</span>
+                                                                                <span className={`text-xs font-mono px-1.5 py-0.5 rounded ${source === 'cis' ? 'text-blue-400 bg-blue-500/10' : source === 'lynis' ? 'text-purple-400 bg-purple-500/10' : source === 'pega' ? 'text-orange-400 bg-orange-500/10' : 'text-amber-400 bg-amber-500/10'}`}>{source === 'cis' ? 'CIS' : source === 'lynis' ? 'Lynis' : source === 'pega' ? 'PegaProx' : 'STIG'} {info.ref}</span>
                                                                                 <span className="text-sm font-medium text-white">{info.title}</span>
                                                                                 {applied && <span className="text-xs bg-green-500/20 text-green-400 px-2 py-0.5 rounded">{t('applied') || 'Applied'}</span>}
                                                                                 {notChecked && <span className="text-xs bg-gray-500/20 text-gray-300 px-2 py-0.5 rounded" title={(isVerboseData && ctrlData.not_checked) || t('hardenNotCheckedHint') || 'The check did not return a result, so it is neither passed nor failed and the score leaves it out'}>{t('hardenNotCheckedBadge') || 'Not checked'}</span>}
@@ -27778,11 +27778,11 @@
                                                                             <p className="text-xs text-gray-600 mt-0.5">{t('pveImpact') || 'PVE Impact'}: {info.impact}</p>
                                                                             {/* MK #16745: umask 027 leaks into login-shell tooling (community LXC scripts -> /etc 750 -> no DNS); flag it + point at the rollback. */}
                                                                             {id === 'default_umask' && (
-                                                                                <p className="text-[11px] text-yellow-400/80 mt-1 leading-4">⚠ {t('cmUmaskToolingNote')}</p>
+                                                                                <p className="text-[11px] text-yellow-400/80 mt-1 leading-tight">⚠ {t('cmUmaskToolingNote')}</p>
                                                                             )}
                                                                             {/* MK #16745: this cluster is reached by password with no key -> sshd_hardening (prohibit-password) would cut off PegaProx's OWN root SSH, and the rollback needs SSH too. Warn before apply. */}
                                                                             {id === 'sshd_hardening' && selectedCluster && selectedCluster.has_ssh_key === false && !applied && (
-                                                                                <p className="text-[11px] text-red-400/90 mt-1 leading-4">⚠ {t('cmSshdRootLockoutNote')}</p>
+                                                                                <p className="text-[11px] text-red-400/90 mt-1 leading-tight">⚠ {t('cmSshdRootLockoutNote')}</p>
                                                                             )}
                                                                             {/* LW: configurable DNS for backup_dns control */}
                                                                             {id === 'backup_dns' && !applied && (
@@ -33887,7 +33887,7 @@
                                                     </div>
                                                 </div>
 
-                                                <div className="bg-yellow-500/10 border border-amber-500/20 rounded-lg p-3 mb-4">
+                                                <div className="bg-amber-500/5 border border-amber-500/20 rounded-lg p-3 mb-4">
                                                     <div className="text-xs text-amber-400/80">{t('xhmOfflineOnly') || 'VM must be stopped (offline migration)'}</div>
                                                 </div>
 
