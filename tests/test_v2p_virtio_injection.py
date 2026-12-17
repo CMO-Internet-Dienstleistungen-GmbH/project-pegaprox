@@ -74,6 +74,14 @@ def node_calls(monkeypatch):
     return calls, answers
 
 
+def _inject_from_hyperv():
+    """Run the injection the way the Hyper-V import does: with its own node access.
+
+    Only that direction stages firstboot.ps1 in C:\\qemu; the VMware direction's script
+    does not carry the block at all, so these tests have to ask for the Hyper-V one.
+    """
+    return v2p._inject_virtio_drivers(_Manager(), _Task(), node_exec=v2p._pve_node_exec)
+
 def _apt_command(calls):
     return next(cmd for cmd in calls if 'apt-get install' in cmd)
 
@@ -252,7 +260,7 @@ def test_the_drivers_are_registered_in_the_control_sets_select_names(resolved_no
 def test_the_control_sets_are_discovered_rather_than_listed(resolved_node):
     """A hive may carry ControlSet003; a fixed list would silently skip it."""
     calls, _ = resolved_node
-    v2p._inject_virtio_drivers(_Manager(), _Task())
+    _inject_from_hyperv()
 
     script = _injection_script(calls)
     assert "h.node_name(c).lower().startswith('controlset')" in script
@@ -263,7 +271,7 @@ def test_the_first_boot_service_reaches_the_same_control_sets(resolved_node):
     """The first-boot service registers itself in every control set it finds; the storage
     merge follows Select (see above), so the discovery appears once, in the service."""
     calls, _ = resolved_node
-    v2p._inject_virtio_drivers(_Manager(), _Task())
+    _inject_from_hyperv()
 
     script = _injection_script(calls)
     assert script.count("h.node_name(c).lower().startswith('controlset')") == 1
@@ -294,7 +302,7 @@ def test_the_guest_agent_installer_is_staged_from_the_iso(resolved_node, tmp_pat
     stages it since 1.5.0 (#1247); this guards that a Hyper-V import keeps getting it."""
     import subprocess
     calls, _ = resolved_node
-    v2p._inject_virtio_drivers(_Manager(), _Task())
+    _inject_from_hyperv()
 
     iso = tmp_path / 'iso'
     (iso / 'guest-agent').mkdir(parents=True)
@@ -313,7 +321,7 @@ def test_the_guest_agent_installer_is_staged_from_the_iso(resolved_node, tmp_pat
 def test_an_iso_without_the_agent_says_so(resolved_node, tmp_path):
     import subprocess
     calls, _ = resolved_node
-    v2p._inject_virtio_drivers(_Manager(), _Task())
+    _inject_from_hyperv()
 
     iso = tmp_path / 'iso'
     iso.mkdir()
@@ -332,7 +340,7 @@ def test_the_first_boot_service_only_launches_the_staged_script(resolved_node):
     """The installs run in firstboot.ps1 (tests/test_virtio_firstboot.py), not in the
     service's own start, where the SCM holds its database lock."""
     calls, _ = resolved_node
-    v2p._inject_virtio_drivers(_Manager(), _Task())
+    _inject_from_hyperv()
 
     command = _first_boot_command(_injection_script(calls))
     assert command == FIRST_BOOT_SERVICE_COMMAND
@@ -342,7 +350,7 @@ def test_the_first_boot_service_only_launches_the_staged_script(resolved_node):
 def test_the_first_boot_script_is_staged_with_the_installers(resolved_node, tmp_path):
     import subprocess
     calls, _ = resolved_node
-    v2p._inject_virtio_drivers(_Manager(), _Task())
+    _inject_from_hyperv()
 
     iso = tmp_path / 'iso'
     iso.mkdir()
@@ -361,7 +369,7 @@ def test_the_first_boot_script_is_staged_with_the_installers(resolved_node, tmp_
 def test_without_an_installer_no_first_boot_script_is_staged(resolved_node, tmp_path):
     import subprocess
     calls, _ = resolved_node
-    v2p._inject_virtio_drivers(_Manager(), _Task())
+    _inject_from_hyperv()
 
     (tmp_path / 'iso').mkdir()
     (tmp_path / 'win' / 'Windows').mkdir(parents=True)
@@ -376,17 +384,35 @@ def test_without_an_installer_no_first_boot_script_is_staged(resolved_node, tmp_
 
 def test_the_service_is_registered_only_when_the_script_was_staged(resolved_node):
     calls, _ = resolved_node
-    v2p._inject_virtio_drivers(_Manager(), _Task())
+    _inject_from_hyperv()
 
     service = _embedded_python(_injection_script(calls))[1]
     guard = service.index("os.path.join(sys.argv[3], 'firstboot.ps1')")
     assert guard < service.index("set_exp(svc, 'ImagePath', cmdline)")
 
 
+def test_the_vmware_direction_writes_nothing_into_the_guest_itself(resolved_node):
+    # Since upstream 1.6.0 the VMware direction leaves every write into the guest to its
+    # checked node helper. The fork's C:\\qemu staging is the Hyper-V direction's alone,
+    # and its script must not even carry the block.
+    calls, _ = resolved_node
+    v2p._inject_virtio_drivers(_Manager(), _Task())
+    script = next(c for c in calls if 'V2P_NODE_SCRIPT' in c and 'INJECTION_OK' in c)
+    assert 'PEGADIR' not in script and 'firstboot.ps1' not in script
+    assert '--driver-msi "$MSI_SRC" --agent-msi "$AGENT_SRC"' in script
+
+
+def test_the_hyperv_direction_stages_its_own_first_boot(resolved_node):
+    calls, _ = resolved_node
+    _inject_from_hyperv()
+    script = next(c for c in calls if 'V2P_NODE_SCRIPT' in c and 'INJECTION_OK' in c)
+    assert 'PEGADIR=' in script and 'firstboot.ps1' in script
+    assert '--driver-msi' not in script
+
 def test_the_staging_folder_is_named_qemu(resolved_node, tmp_path):
     import subprocess
     calls, _ = resolved_node
-    v2p._inject_virtio_drivers(_Manager(), _Task())
+    _inject_from_hyperv()
 
     iso = tmp_path / 'iso'
     iso.mkdir()
@@ -443,7 +469,7 @@ def test_the_embedded_registry_scripts_are_valid_python(resolved_node):
     'HIVEX_MERGE_FAILED' with no line number.
     """
     calls, _ = resolved_node
-    v2p._inject_virtio_drivers(_Manager(), _Task())
+    _inject_from_hyperv()
 
     blocks = _embedded_python(_injection_script(calls))
     assert len(blocks) == 2, f'expected two embedded programs, found {len(blocks)}'

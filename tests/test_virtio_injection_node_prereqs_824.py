@@ -46,13 +46,12 @@ def _injection_node_script():
                            for v in n.values)
         if isinstance(n, ast.BinOp):
             return flatten(n.left) + flatten(n.right)
-        # Fork patch #15 stages firstboot.ps1 through a helper instead of a literal, so
-        # the concatenation has a real Call node in it here. Run the one helper this
-        # script calls rather than adding a general call-evaluator for arbitrary code.
-        if (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-                and n.func.id == '_first_boot_script_staging'):
-            from pegaprox.core.v2p import _first_boot_script_staging
-            return _first_boot_script_staging(*(flatten(a) for a in n.args))
+        # Fork patch #15 builds the first-boot block per direction: Hyper-V stages its own
+        # firstboot.ps1, VMware hands the packages to upstream's node helper. This script is
+        # the one a call without node_exec builds, so it takes the VMware branch.
+        if (isinstance(n, ast.IfExp) and isinstance(n.test, ast.Name)
+                and n.test.id == 'fork_first_boot'):
+            return flatten(n.orelse)
         return ''
 
     best = ''

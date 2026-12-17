@@ -3895,7 +3895,6 @@ def _inject_virtio_drivers(pve_mgr, task, node_exec=None, clear_hibernation_only
         # is needed to clear a Fast Startup hibernation file.
         f"CLEAN_ONLY={1 if clear_hibernation_only else 0}\n"
         # Fork patch #15 — 1 stages the fork's firstboot.ps1 instead of upstream's helper.
-        f"FORK_FIRSTBOOT={1 if fork_first_boot else 0}\n"
         "TMP=$(mktemp -d /tmp/v2p-virtio-XXXXXX)\n"
         "ISO_MNT=\"$TMP/iso\"; WIN_MNT=\"$TMP/win\"; mkdir -p \"$ISO_MNT\" \"$WIN_MNT\"\n"
         "LOOP=\"\"; NBD=\"\"; RBD=\"\"\n"
@@ -4325,8 +4324,8 @@ def _inject_virtio_drivers(pve_mgr, task, node_exec=None, clear_hibernation_only
         # Fork patch #15 — the Hyper-V direction stages the fork's first boot: the installers
         # in C:\\qemu and firstboot.ps1 (core/virtio_firstboot.py, ADR 0007), which waits for
         # Windows Installer itself rather than for msiexec. Upstream's node helper below stays
-        # the VMware direction's, untouched.
-        "if [ \"$FORK_FIRSTBOOT\" = 1 ]; then\n"
+        # the VMware direction's, untouched; its script does not carry this block at all.
+        + ((
         "PEGADIR=\"$WIN_MNT/$WDIR/../qemu\"\n"
         "mkdir -p \"$PEGADIR\"\n"
         "MSI_OK=0\n"
@@ -4389,7 +4388,7 @@ def _inject_virtio_drivers(pve_mgr, task, node_exec=None, clear_hibernation_only
         "h.commit(None)\n"
         "print('SVC_REGISTERED')\n"
         "PYSV\n"
-        "else\n"
+        ) if fork_first_boot else (
         "MSI_SRC=''; AGENT_SRC=''\n"
         # Pick the right MSI by host arch — almost always x64 these days
         "for cand in virtio-win-gt-x64.msi virtio-win-gt-x86.msi; do "
@@ -4409,7 +4408,7 @@ def _inject_virtio_drivers(pve_mgr, task, node_exec=None, clear_hibernation_only
         "--firstboot \"$FB64\" --nics \"$NICS\" --driver-msi \"$MSI_SRC\" --agent-msi \"$AGENT_SRC\" "
         "--uninstall-tools \"$UNINSTALL_TOOLS\" || echo 'WINPREP_FAILED the node helper ended with an error'; "
         "else echo 'WINPREP_FAILED the node helper was not written'; fi\n"
-        "fi\n"
+        )) +
         "echo 'INJECTION_OK'\n"
     )
 

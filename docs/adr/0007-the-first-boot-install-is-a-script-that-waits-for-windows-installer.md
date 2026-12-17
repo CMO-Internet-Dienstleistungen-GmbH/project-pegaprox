@@ -78,6 +78,13 @@ only the hooks. The script is written in PowerShell 2.0 syntax, the version Serv
 - `tests/test_virtio_firstboot.py` runs the script under `pwsh` against a fake `msiexec`
   that returns while its installation still holds the mutex. With the wait removed, the
   test shows the overlap.
+- The staging into `C:\qemu` is plain `mkdir`/`cp` as root on the ntfs-3g mount of the
+  guest's disk, without the reparse-point and ACL checks upstream 1.6.0 added for the
+  VMware direction (`core/v2p_winprep_node.py`). Whoever administers the guest before the
+  import could prepare `C:\qemu` so those writes land elsewhere. This is accepted for the
+  imports this path is used for: guests whose administrators are the operator's own
+  staff. Moving the staging onto upstream's checked helper is the fix if that changes.
+  The VMware direction's script does not carry this block at all.
 
 ## Verification
 
