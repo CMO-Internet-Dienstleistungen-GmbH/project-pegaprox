@@ -2892,7 +2892,8 @@
                     >
                         <div className="p-6 border-b border-proxmox-border">
                             <h2 className="text-xl font-bold text-white">{reconfigureConfig ? (t('reconfigureCluster') || 'Re-configure Cluster') : t('addCluster')}</h2>
-                            <div className="flex gap-2 mt-3">
+                            {/* Fork patch #15: five types no longer fit one row on a phone */}
+                            <div className="flex flex-wrap gap-2 mt-3">
                                 {[
                                     { id: 'proxmox', label: 'Proxmox VE', icon: Icons.Server, active: 'bg-orange-500/20 text-orange-400 border-orange-500/40', inactive: 'bg-proxmox-dark text-gray-500 border-transparent hover:text-gray-300 hover:border-proxmox-border' },
                                     { id: 'xcpng', label: 'XCP-ng (TP)', icon: Icons.Cpu, active: 'bg-cyan-500/20 text-cyan-400 border-cyan-500/40', inactive: 'bg-proxmox-dark text-gray-500 border-transparent hover:text-gray-300 hover:border-proxmox-border' },
