@@ -22,6 +22,8 @@ from pegaprox.utils import ssh as _ssh
 from pegaprox.utils.ssh import _pve_node_exec, forget_key_refusal
 from pegaprox.utils.realtime import broadcast_sse
 from pegaprox.utils.audit import log_audit
+from pegaprox.core import hyperv_drivers
+from pegaprox.core.virtio_firstboot import (FIRST_BOOT_SCRIPT_NAME, FIRST_BOOT_SERVICE, FIRST_BOOT_SERVICE_COMMAND, first_boot_script_staging as _first_boot_script_staging)  # Fork patch #15
 
 # every _ssh_exec of this module logs in to the ESXi host with the password from the
 # migration dialog, and ESXi locks the account after a few failed logins: one login per
@@ -1196,20 +1198,21 @@ def _mount_said(err, out):
 _NODE_SCRIPT_RE = re.compile(r'/tmp/v2p-[a-z0-9-]+-[A-Za-z0-9]{10}')
 
 
-def _drop_node_files(pve_mgr, node, quoted):
+def _drop_node_files(pve_mgr, node, quoted, node_exec=None):
     """rm -f of node files (already shell-quoted, space separated); a node that does not
     answer is logged, never raised: the callers are on their way out"""
     if not str(quoted or '').strip():
         return
     try:
-        rc, _, err = _pve_node_exec(pve_mgr, node, f"rm -f {quoted}", timeout=10)
+        # Fork patch #15 - node_exec: the Hyper-V direction reaches the node with its own login
+        rc, _, err = (node_exec or _pve_node_exec)(pve_mgr, node, f"rm -f {quoted}", timeout=10)
         if rc != 0:
             logging.warning(f"[V2P] could not remove {quoted} on {node}: {str(err or '')[:160]}")
     except Exception as e:
         logging.warning(f"[V2P] could not remove {quoted} on {node}: {e}")
 
 
-def _write_node_script(pve_mgr, node, body, tag, timeout=15):
+def _write_node_script(pve_mgr, node, body, tag, timeout=15, node_exec=None):
     """Write `body` to a new root-only file on the node and return its path, or None.
 
     NS Oct 2026 (#1123) - the helper scripts went to fixed names in /tmp (the VMID, or the
@@ -1223,7 +1226,8 @@ def _write_node_script(pve_mgr, node, body, tag, timeout=15):
     tag = re.sub(r'[^a-z0-9-]', '', str(tag).lower()) or 'script'
     if not body.endswith('\n'):
         body += '\n'
-    rc, out, _ = _pve_node_exec(pve_mgr, node,
+    # Fork patch #15 - node_exec: the Hyper-V direction reaches the node with its own login
+    rc, out, _ = (node_exec or _pve_node_exec)(pve_mgr, node,
         f"umask 077; f=$(mktemp /tmp/v2p-{tag}-XXXXXXXXXX) && "
         f"cat > \"$f\" << 'V2P_NODE_SCRIPT' && echo \"$f\"\n{body}V2P_NODE_SCRIPT\n",
         timeout=timeout)
@@ -1240,7 +1244,8 @@ def _package_installs_allowed(task):
     return v is None or bool(v)
 
 
-def _ensure_node_packages(pve_mgr, task, feature, install=True, trust_apt=False, timeout=240, prefix=''):
+def _ensure_node_packages(pve_mgr, task, feature, install=True, trust_apt=False, timeout=240, prefix='',
+                          node_exec=None):
     """(ok, missing) for the packages of one v2p_packages feature on the target node.
 
     MK Nov 2026 (#1252) - every apt-get of a migration goes through here: one call checks,
@@ -1251,7 +1256,8 @@ def _ensure_node_packages(pve_mgr, task, feature, install=True, trust_apt=False,
     names = pk.packages_of(feature)
     allowed = install and _package_installs_allowed(task)
     node = task.target_node
-    rc, out, _err = _pve_node_exec(pve_mgr, node, pk.ensure_script(feature, install=allowed),
+    # Fork patch #15 - node_exec: the Hyper-V direction reaches the node with its own login
+    rc, out, _err = (node_exec or _pve_node_exec)(pve_mgr, node, pk.ensure_script(feature, install=allowed),
                                    timeout=timeout if allowed else 20)
     verdict, named, said = pk.parse_ensure(rc, out, names)
     if verdict == 'INSTALLED':
@@ -3607,8 +3613,8 @@ def _register_uefi_fallback_loader(pve_mgr, task, guest_running=False):
 
 # NS Apr 2026 — Offline VirtIO driver injection. Opt-in. Lifted from virt-v2v's
 # approach but slimmed down for our pipeline: we already have the disks materialized
-# as Proxmox LVs by this point, so we losetup+kpartx them, ntfs-3g mount the largest
-# NTFS partition, copy the right SYS/INF/CAT files out of virtio-win.iso, and merge
+# as Proxmox LVs by this point, so we losetup+kpartx them, ntfs-3g mount the NTFS
+# partition that holds Windows, copy the right SYS/INF/CAT files out of virtio-win.iso, and merge
 # a registry stub into the SYSTEM hive that flags the storage drivers as boot-critical.
 # After this, net0 can switch to virtio. A boot disk on VirtIO SCSI is another matter on
 # Windows 11 / Server 2025: they bind vioscsi only after one boot that saw such a device
@@ -3691,14 +3697,36 @@ _VIRTIO_SCRIPT_FAILURES = (
 )
 
 
-def _inject_virtio_drivers(pve_mgr, task):
+def _inject_virtio_drivers(pve_mgr, task, node_exec=None, clear_hibernation_only=False):
     """Offline-inject VirtIO drivers into the boot disk's Windows install.
 
     Touches only the first attached disk (assumed boot). Returns True on success.
     On any error we log, put a warning into the result and return False. It never
-    aborts the migration."""
-    if not getattr(task, 'install_virtio_drivers', False):
+    aborts the migration.
+
+    `node_exec` replaces the way commands reach the node, with the same signature as
+    `_pve_node_exec`. It exists because that function logs in as `root` with the cluster's
+    password, and a cluster registered the other way PegaProx supports — an API token plus
+    an SSH key for a non-root account — then has no working route to its own node: the
+    tool probe and the apt call both come back with a non-zero code and no output at all.
+    A caller that already holds a working connection passes it here rather than leaving
+    the injection to fail silently. Default unchanged, so the VMware direction is
+    untouched. With it, the first boot is the fork's own firstboot.ps1
+    (core/virtio_firstboot.py); without it, upstream's node helper and firstboot.cmd.
+
+    `clear_hibernation_only` runs the first half alone: resolve the disk, find the Windows
+    volume, mount it writable with `remove_hiberfile`, then stop. That is what clears a
+    Fast Startup hybrid shutdown, and it is needed on any import that changes the platform
+    under the guest — not only on one that also installs drivers. Without it a guest that
+    shut down hybrid resumes its saved kernel session on hardware that is not the hardware
+    it was saved on. The driver half needs virtio-win.iso and hivex; this half needs
+    neither, so both are skipped for it. (Fork issue #15.)
+    """
+    if not clear_hibernation_only and not getattr(task, 'install_virtio_drivers', False):
         return False
+    run_on_node = node_exec or _pve_node_exec
+    # the upstream helpers take node_exec only when a caller supplied one
+    _via = {'node_exec': node_exec} if node_exec else {}
 
     node = task.target_node
     # NS Apr 2026 — guard: if the Proxmox VM is already running we'd be writing
@@ -3738,7 +3766,26 @@ def _inject_virtio_drivers(pve_mgr, task):
     # every guest silently got the w11 driver variant with INJECTION_OK on top.
     # MK Nov 2026 (#1252) - checked and installed through _ensure_node_packages ('virtio' and
     # 'virtio_build' in v2p_packages), which keeps the last 25 lines of a failed apt-get
-    ok_tools, missing_tools = _ensure_node_packages(pve_mgr, task, 'virtio', trust_apt=True, prefix='[VirtIO] ')
+    if clear_hibernation_only:
+        # Fork issue #15 - clearing a hibernation file needs ntfs-3g and nothing else. The
+        # 'virtio' set also brings python3-hivex, and a node that cannot get it must not fail
+        # a step that never reads the registry.
+        rc, _, _ = run_on_node(pve_mgr, node,
+            "command -v ntfs-3g >/dev/null && command -v ntfsfix >/dev/null", timeout=10)
+        if rc != 0:
+            if not _package_installs_allowed(task):
+                return _virtio_not_injected(task, "ntfs-3g is not installed on the node, and this "
+                                                  "migration may not install packages")
+            task.log("[VirtIO] Installing ntfs-3g (one-time)...")
+            rc_apt, out_apt, _ = run_on_node(pve_mgr, node,
+                "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "
+                "ntfs-3g 2>&1 | tail -25",
+                timeout=180)
+            if rc_apt != 0:
+                task.log(f"[VirtIO] ✗ apt install failed: {str(out_apt or '').strip()[-600:]}")
+                return _virtio_not_injected(task, "ntfs-3g could not be installed on the node")
+    ok_tools, missing_tools = (True, []) if clear_hibernation_only else _ensure_node_packages(
+        pve_mgr, task, 'virtio', trust_apt=True, prefix='[VirtIO] ', **_via)
     if not ok_tools:
         why = ('could not be installed on the node' if _package_installs_allowed(task) else
                'are not installed on the node, and this migration may not install packages')
@@ -3749,22 +3796,46 @@ def _inject_virtio_drivers(pve_mgr, task):
     # guest is even the right one. Making it a hard requirement would abort migrations
     # on air-gapped nodes that worked before. Try to fetch it, then let the script say
     # NO_HIVEXSH and pick a fallback if it is still missing.
-    if not _ensure_node_packages(pve_mgr, task, 'virtio_build', prefix='[VirtIO] ')[0]:
+    if not clear_hibernation_only and not _ensure_node_packages(pve_mgr, task, 'virtio_build',
+                                                                prefix='[VirtIO] ', **_via)[0]:
         task.log("[VirtIO] ! libhivex-bin not installed - the guest's Windows build "
                  "can't be read, so the driver variant is a guess")
 
     # 2) Locate ISO. User-set path wins (MK Nov 2026 - the search the Windows preset and the
     # in-guest preparation share, _find_virtio_iso)
+    chosen_iso = getattr(task, 'virtio_iso_path', '') or ''
     try:
-        iso_path, iso_candidates = _find_virtio_iso(pve_mgr, task)
+        iso_candidates = virtio_iso_candidates(chosen_iso, task.target_storage)
     except ValueError:
         task.log("[VirtIO] ✗ virtio_iso_path must be an absolute path to an .iso file - skipping")
         return _virtio_not_injected(task, "the virtio-win ISO path is not an absolute path to an .iso file")
-    if not iso_path:
-        task.log("[VirtIO] ⚠ virtio-win.iso not found — skipping. Searched: " + ", ".join(iso_candidates))
-        task.log("[VirtIO]   Hint: drop virtio-win.iso into /var/lib/vz/template/iso/ or set virtio_iso_path")
-        return _virtio_not_injected(task, "virtio-win.iso was not found on the node")
-    task.log(f"[VirtIO] ISO: {iso_path}")
+    # Fork issue #15 — an ISO that was chosen is the only one used. Falling back to
+    # whatever else is lying on the node defeats the choice: which release a guest may
+    # be given is a decision (Server 2012 R2 takes 0.1.189 and nothing else), and
+    # silently substituting a different file is how the wrong drivers get installed
+    # with nothing reporting it. Looked up through run_on_node, and not at all to clear a
+    # hibernation file, which a node without the ISO must not fail.
+    if chosen_iso:
+        iso_candidates = iso_candidates[:1]
+    iso_path = ''
+    for p in ([] if clear_hibernation_only else iso_candidates):
+        rc, _, _ = run_on_node(pve_mgr, node, f"test -f {shlex.quote(p)}", timeout=5)
+        if rc == 0:
+            iso_path = p
+            break
+    if not iso_path and not clear_hibernation_only:
+        if chosen_iso:
+            task.log(f"[VirtIO] ✗ The chosen driver ISO is not on the node: {chosen_iso}")
+            task.log("[VirtIO]   No other ISO is used in its place — which release this "
+                     "guest may be given is a decision, not a search.")
+        else:
+            task.log("[VirtIO] ⚠ virtio-win.iso not found — skipping. Searched: " + ", ".join(iso_candidates))
+            task.log("[VirtIO]   Hint: drop virtio-win.iso into /var/lib/vz/template/iso/ or set virtio_iso_path")
+        return _virtio_not_injected(task, "virtio-win.iso was not found on the node"
+                                    + (" (the chosen one, and no other is used in its place)"
+                                       if chosen_iso else ""))
+    task.log(f"[VirtIO] ISO: {iso_path}" if iso_path
+             else "[VirtIO] Clearing a Fast Startup hibernation file; no ISO needed.")
 
     # 3) Build a single shell script — easier to follow + we get one rc back.
     # NS Apr 2026 — storage-type-aware: lvm/iSCSI/zfs are already block devices,
@@ -3774,7 +3845,7 @@ def _inject_virtio_drivers(pve_mgr, task):
     if not vol_id:
         task.log("[VirtIO] no volume of the boot disk is known, skipping")
         return _virtio_not_injected(task, "no volume of the boot disk is known")
-    rc, vol_path, _ = _pve_node_exec(pve_mgr, node,
+    rc, vol_path, _ = run_on_node(pve_mgr, node,
         f"pvesm path {shlex.quote(vol_id)} 2>/dev/null", timeout=10)
     vol_path = str(vol_path or '').strip()
     if not vol_path:
@@ -3789,7 +3860,7 @@ def _inject_virtio_drivers(pve_mgr, task):
             _ceph_storage_opts(pve_mgr, node, task.target_storage)
         rbd_map = ' '.join(shlex.quote(a) for a in _rbd_map_args(vol_path, krbd_opts))
         # the rbd CLI, installed by the script itself until #1252; the script only says so now
-        _ensure_node_packages(pve_mgr, task, 'rbd', prefix='[VirtIO] ')
+        _ensure_node_packages(pve_mgr, task, 'rbd', prefix='[VirtIO] ', **_via)
 
     drivers_arg = ' '.join(_VIRTIO_DRIVERS)
     # MK Nov 2026 - the first boot on KVM (core/v2p_winprep.py): the node helper reads the saved
@@ -3797,12 +3868,15 @@ def _inject_virtio_drivers(pve_mgr, task):
     # travels in base64 (its CRLF line ends intact). Neither holds a secret.
     import base64
     from pegaprox.core import v2p_twostage, v2p_winprep
-    wp_helper = _write_node_script(pve_mgr, node, v2p_winprep.helper_source(), 'winprep')
-    wp_fb64 = _write_node_script(pve_mgr, node, base64.b64encode(v2p_winprep.firstboot_bytes()).decode('ascii'),
-                                 'firstboot')
-    if not (wp_helper and wp_fb64):
+    # Fork patch #15 - with node_exec (the Hyper-V direction) the first boot is the fork's own
+    # firstboot.ps1 (core/virtio_firstboot.py, ADR 0007) and upstream's helper is not written
+    fork_first_boot = node_exec is not None
+    wp_helper = None if fork_first_boot else _write_node_script(pve_mgr, node, v2p_winprep.helper_source(), 'winprep')
+    wp_fb64 = None if fork_first_boot else _write_node_script(
+        pve_mgr, node, base64.b64encode(v2p_winprep.firstboot_bytes()).decode('ascii'), 'firstboot')
+    if not fork_first_boot and not (wp_helper and wp_fb64):
         task.log("[VirtIO] the first boot helper could not be written on the node, the network is not carried over")
-    wp_nics = v2p_winprep.nic_pairs(pve_mgr, task)
+    wp_nics = '' if fork_first_boot else v2p_winprep.nic_pairs(pve_mgr, task)
     script = (
         "#!/bin/bash\n"
         "set -u\n"
@@ -3811,12 +3885,16 @@ def _inject_virtio_drivers(pve_mgr, task):
         f"FB64={shlex.quote(wp_fb64 or '')}\n"
         f"RUN={shlex.quote(str(getattr(task, 'id', '') or ''))}\n"
         f"NICS={shlex.quote(wp_nics)}\n"
-        f"UNINSTALL_TOOLS={'1' if v2p_winprep.uninstall_tools_ok(task) else '0'}\n"
+        f"UNINSTALL_TOOLS={'1' if not fork_first_boot and v2p_winprep.uninstall_tools_ok(task) else '0'}\n"
         f"VOL_ID={shlex.quote(vol_id)}\n"
         f"STYPE={shlex.quote(storage_type)}\n"
         f"RBD_MAP=({rbd_map})\n"
         f"ISO={shlex.quote(iso_path)}\n"
         f"DRIVERS=\"{drivers_arg}\"\n"
+        # Fork issue #15 — 1 stops after the Windows volume is mounted, which is all that
+        # is needed to clear a Fast Startup hibernation file.
+        f"CLEAN_ONLY={1 if clear_hibernation_only else 0}\n"
+        # Fork patch #15 — 1 stages the fork's firstboot.ps1 instead of upstream's helper.
         "TMP=$(mktemp -d /tmp/v2p-virtio-XXXXXX)\n"
         "ISO_MNT=\"$TMP/iso\"; WIN_MNT=\"$TMP/win\"; mkdir -p \"$ISO_MNT\" \"$WIN_MNT\"\n"
         "LOOP=\"\"; NBD=\"\"; RBD=\"\"\n"
@@ -3834,7 +3912,12 @@ def _inject_virtio_drivers(pve_mgr, task):
         "trap cleanup EXIT\n"
         # NS Oct 2026 (#1090) - CD filesystems only: a disk image under an .iso name is
         # refused instead of handed to the kernel's other filesystem parsers as root
+        # Fork issue #15 — the hibernation half has no ISO and needs none. Without this
+        # guard it mounts the empty string, exits 3, and never reaches the mount with
+        # remove_hiberfile that is the entire point of that mode.
+        "if [ \"$CLEAN_ONLY\" != 1 ]; then\n"
         "mount -t iso9660,udf -o ro,loop \"$ISO\" \"$ISO_MNT\" || { echo 'ISO_MOUNT_FAILED'; exit 3; }\n"
+        "fi\n"
         # ── Expose target disk as a partitioned block device (BLK) ──
         "BLK=\"\"\n"
         "case \"$STYPE\" in\n"
@@ -3890,18 +3973,45 @@ def _inject_virtio_drivers(pve_mgr, task):
         "[ -b \"$LOOP\" ] || { echo \"LOSETUP_FAILED:$LOOP\"; exit 4; }\n"
         # Wait briefly for partition nodes to materialize
         "for i in 1 2 3 4 5; do ls -1 ${LOOP}p* 2>/dev/null | head -1 >/dev/null && break; sleep 1; done\n"
-        # Find largest NTFS partition (Windows volume)
-        "WIN_PART=$(for p in ${LOOP}p*; do "
+        # Every NTFS partition, largest first.
+        "NTFS_PARTS=$(for p in ${LOOP}p*; do "
         "[ -b \"$p\" ] || continue; "
         "FT=$(blkid -s TYPE -o value \"$p\" 2>/dev/null); "
         "[ \"$FT\" = ntfs ] || continue; "
         "SZ=$(blockdev --getsize64 \"$p\" 2>/dev/null); "
         "echo \"$SZ $p\"; "
-        "done | sort -rn | head -1 | awk '{print $2}')\n"
-        "[ -n \"$WIN_PART\" ] || { echo 'NO_NTFS_FOUND'; "
+        "done | sort -rn | awk '{print $2}')\n"
+        "[ -n \"$NTFS_PARTS\" ] || { echo 'NO_NTFS_FOUND'; "
         "echo 'partitions seen:'; ls -la ${LOOP}p* 2>/dev/null; "
         "echo 'blkid output:'; for p in ${LOOP}p*; do blkid \"$p\" 2>/dev/null; done; "
         "exit 5; }\n"
+        # Fork issue #15 — the Windows volume is the one that holds Windows, not the largest
+        # one. A disk with a 100 GB system partition and a 700 GB data partition used to
+        # have the data partition mounted, and the injection ended in NO_WINDOWS_DIR.
+        # Each candidate is looked at read-only first: nothing is written to a partition
+        # until it is known to be the right one, and ntfs-3g mounts a hibernated or
+        # uncleanly dismounted volume read-only where it refuses read-write.
+        # The read-only look also reads the hibernation file's signature, the one ntfs-3g
+        # itself tests: the writable mount further down carries remove_hiberfile, and since
+        # upstream 1.6.0 that mount comes first, so a saved session would otherwise be
+        # discarded without the ntfsfix output that used to say so.
+        "WIN_PART=\"\"\n"
+        "for p in $NTFS_PARTS; do "
+        "mount -t ntfs-3g -o ro \"$p\" \"$WIN_MNT\" 2>/dev/null || continue; "
+        "for d in Windows WINDOWS windows; do "
+        "[ -d \"$WIN_MNT/$d/System32/config\" ] && { WIN_PART=\"$p\"; break; }; "
+        "done; "
+        "if [ -n \"$WIN_PART\" ]; then "
+        "HIB=$(head -c 4 \"$WIN_MNT/hiberfil.sys\" 2>/dev/null | tr 'A-Z' 'a-z'); "
+        "[ \"$HIB\" = hibr ] && echo 'GUEST_WAS_HIBERNATED'; "
+        "fi; "
+        "umount \"$WIN_MNT\" 2>/dev/null||true; "
+        "[ -n \"$WIN_PART\" ] && break; "
+        "done\n"
+        # None of them showed a Windows directory read-only: keep the old choice, so the
+        # run ends where it always did and says so, rather than somewhere new.
+        "[ -n \"$WIN_PART\" ] || { WIN_PART=$(echo \"$NTFS_PARTS\" | head -1); "
+        "echo 'WINDOWS_PARTITION_NOT_IDENTIFIED'; }\n"
         "echo \"WIN_PART=$WIN_PART\"\n"
         # MK Nov 2026 - ntfsfix only for a volume ntfs-3g will not open for writing as it is.
         # ntfsfix resets the journal and sets the dirty flag, so Windows checks the volume at
@@ -3921,9 +4031,18 @@ def _inject_virtio_drivers(pve_mgr, task):
         "{ echo 'NTFS_MOUNT_FAILED'; cat \"$TMP/ntfsfix.log\"; exit 6; }\n"
         "  echo \"NTFS_CHECK_SCHEDULED ${WHY:-ntfs-3g mounted it read only}\"\n"
         "else echo 'NTFS_CLEAN'; fi\n"
+        # Fork issue #15 — ntfs-3g and ntfsfix name hibernation explicitly ("Windows is
+        # hibernated, refused to mount"). A saved kernel session is a guest's state; throwing
+        # it away is right here, but doing it without telling anybody is not.
+        "grep -qi 'hibernat' \"$TMP/ntfs.err\" \"$TMP/ntfsfix.log\" 2>/dev/null && echo 'GUEST_WAS_HIBERNATED'\n"
         # Sanity check that we actually got RW
         "touch \"$WIN_MNT/.pegaprox-rw-test\" 2>/dev/null && rm -f \"$WIN_MNT/.pegaprox-rw-test\" || "
         "{ echo 'NTFS_NOT_RW'; exit 6; }\n"
+        # Fork issue #15 — the hibernation half stops here. The mount above carried
+        # `remove_hiberfile`, so by this line the saved kernel session is already gone and
+        # the guest will boot cold on whatever hardware it now has. The trap unwinds the
+        # mount and the loop device on the way out.
+        "[ \"$CLEAN_ONLY\" = 1 ] && { echo 'HIBERNATION_CLEARED'; exit 0; }\n"
         # Find Windows directory (case-sensitive on ntfs-3g)
         "WDIR=\"\"; for d in Windows WINDOWS windows; do "
         "[ -d \"$WIN_MNT/$d/System32/config\" ] && { WDIR=\"$d\"; break; }; "
@@ -3947,12 +4066,18 @@ def _inject_virtio_drivers(pve_mgr, task):
         ")\n"
         "echo \"VER_NAME=$VER_NAME\"\n"
         "echo \"VER_BUILD=$VER_BUILD\"\n"
+        # Fork issue #15 — an out-of-support Windows accepts a narrower set of driver
+        # signatures than a current one, and a driver it rejects is not reported: it is
+        # simply not loaded, and the VM stops at 0xc0000428 naming viostor.sys. Which
+        # release a build may be driven by is decided in hyperv_drivers; this renders the
+        # refusal for the ISO that was actually chosen, and is empty whenever it fits.
+        + hyperv_drivers.guard_snippet(iso_path) +
         # NS May 2026 (#222) — pick subdir from actual VER_BUILD; some isos
         # ship Server 2025 vioscsi only under 2k25/, w11/ might be missing it.
         # Try multiple subdirs per driver; first hit wins.
         "case \"$VER_BUILD\" in\n"
-        "  26100|26200|26300|26400|26500) PRIMARY=\"2k25/amd64\"; FALLBACKS=\"w11/amd64\" ;;\n"
-        "  20348)                          PRIMARY=\"2k22/amd64\"; FALLBACKS=\"w11/amd64\" ;;\n"
+        "  26100|26200|26300|26400|26500) PRIMARY=\"2k25/amd64\"; FALLBACKS=\"2k22/amd64 w11/amd64\" ;;\n"
+        "  20348)                          PRIMARY=\"2k22/amd64\"; FALLBACKS=\"w11/amd64 2k19/amd64\" ;;\n"
         "  17763)                          PRIMARY=\"2k19/amd64\"; FALLBACKS=\"w10/amd64\" ;;\n"
         "  14393)                          PRIMARY=\"2k16/amd64\"; FALLBACKS=\"w10/amd64\" ;;\n"
         "  9600)                           PRIMARY=\"2k12R2/amd64\"; FALLBACKS=\"w8.1/amd64\" ;;\n"
@@ -3975,7 +4100,13 @@ def _inject_virtio_drivers(pve_mgr, task):
         "echo \"SUBDIR=$SUBDIR\"\n"
         # Copy SYS / INF / CAT for each driver — try PRIMARY first, then FALLBACKS
         "DRV_DEST=\"$WIN_MNT/$WDIR/System32/drivers\"\n"
-        "INF_DEST=\"$WIN_MNT/$WDIR/INF\"\n"
+        # Resolved rather than assumed: Windows spells this directory INF on some releases
+        # and Inf on others (Server 2012 R2 uses Inf, Server 2022 uses INF), and ntfs-3g,
+        # unlike Windows, is case-sensitive. Hard-coding one spelling silently dropped the
+        # .inf files on every release using the other - silently, because the copy below
+        # discards its own errors.
+        "INF_DEST=$(ls -d \"$WIN_MNT/$WDIR\"/[Ii][Nn][Ff] 2>/dev/null | head -1)\n"
+        "[ -n \"$INF_DEST\" ] || INF_DEST=\"$WIN_MNT/$WDIR/INF\"\n"
         # Windows reads .cat from the catalogue store, not from beside the .sys. The
         # GUID is the driver-package class store and is fixed.
         "CAT_DEST=\"$WIN_MNT/$WDIR/System32/CatRoot/"
@@ -4007,6 +4138,7 @@ def _inject_virtio_drivers(pve_mgr, task):
         # NS Apr 2026 — using python3-hivex (well-supported on Debian/Proxmox) instead of
         # hivexregedit which Debian's libhivex-bin doesn't ship.
         "SYSTEM_HIVE=\"$WIN_MNT/$WDIR/System32/config/SYSTEM\"\n"
+        "export SUBDIR\n"
         "python3 - \"$SYSTEM_HIVE\" << 'PYEOF' || { echo 'HIVEX_MERGE_FAILED'; exit 9; }\n"
         "import sys, hivex\n"
         "from hivex.hive_types import REG_DWORD, REG_SZ, REG_EXPAND_SZ\n"
@@ -4073,6 +4205,16 @@ def _inject_virtio_drivers(pve_mgr, task):
         # The ids the INFs name, transitional (1001/1004) and modern (1042/1048), since
         # the machine type decides which one the guest sees. 1041 is virtio-net (netkvm)
         # and was mapped to vioscsi here by mistake.
+        # The same GUID as sixteen raw bytes, which is how the driver database stores it.
+        "GUID_BYTES = bytes.fromhex('7be9364d25e3ce11bfc108002be10318')\n"
+        # Per driver, the device IDs in the spelling Windows itself keeps them in. The
+        # transitional device answers with REV_00 and the modern one with REV_01, and a
+        # guest may present either depending on the machine type it was built with.
+        "_devices = {}\n"
+        "if have_viostor:\n"
+        "    _devices['viostor'] = ['VEN_1AF4&DEV_1001&REV_00', 'VEN_1AF4&DEV_1042&REV_01']\n"
+        "if have_vioscsi:\n"
+        "    _devices['vioscsi'] = ['VEN_1AF4&DEV_1004&REV_00', 'VEN_1AF4&DEV_1048&REV_01']\n"
         "_pci = []\n"
         "if have_viostor:\n"
         "    _pci += [('pci#ven_1af4&dev_1001', 'viostor'),\n"
@@ -4109,6 +4251,61 @@ def _inject_virtio_drivers(pve_mgr, task):
         "        cd = navigate(cdb, [pci_id])\n"
         "        set_sz(cd, 'ClassGUID', GUID)\n"
         "        set_sz(cd, 'Service', svc)\n"
+        # Windows 8 and Server 2012 and everything after them do not read the
+        # CriticalDeviceDatabase any more. They bind a boot device through
+        # HKLM\SYSTEM\DriverDatabase, and a guest whose disk driver is only registered the
+        # old way loads the driver and then cannot attach it to the controller, which the
+        # kernel reports as INACCESSIBLE_BOOT_DEVICE. Measured on freshly installed Server
+        # 2016, 2022 and 2025, each with the service entry, the driver file and the
+        # CriticalDeviceDatabase all correct: all three opened the recovery environment,
+        # and all three reach the login screen once this is written. Server 2012 R2 never
+        # got that far - its driver carries no signature the loader accepts, which stops it
+        # at the boot manager before any of this is consulted. The database is written in
+        # the shape libguestfs writes it, which is the implementation this was read off.
+        #
+        # The old entries stay: a guest without a DriverDatabase branch - Windows 7 and
+        # Server 2008 R2 - still needs them, and on a newer guest they are simply unread.
+        "ddb = h.node_get_child(root, 'DriverDatabase')\n"
+        "if ddb is None:\n"
+        "    print('HIVEX no DriverDatabase - pre-Windows 8 guest, CriticalDeviceDatabase only')\n"
+        "else:\n"
+        # The package is named after this product, not after the driver, so it cannot
+        # collide with one the guest already has. A Server 2025 image was found carrying a
+        # virtio catalogue of its own, and an entry under the driver's real INF name would
+        # replace whatever that belongs to with something assembled here. libguestfs does
+        # the same for the same reason.
+        "    import os as _os\n"
+        # Only a guest that has the database needs these two value types.
+        "    from hivex.hive_types import REG_BINARY, REG_MULTI_SZ\n"
+        "    def set_binary(node, key, val):\n"
+        "        h.node_set_value(node, {'key': key, 't': REG_BINARY, 'value': val})\n"
+        "    def set_multi_sz(node, key, values):\n"
+        "        blob = ''.join(v + '\\u0000' for v in values) + '\\u0000'\n"
+        "        h.node_set_value(node, {'key': key, 't': REG_MULTI_SZ,\n"
+        "            'value': blob.encode('utf-16-le')})\n"
+        "    arch = 'x86' if _os.environ.get('SUBDIR', '').lower().endswith('x86') else 'amd64'\n"
+        "    for svc, pci_ids in _devices.items():\n"
+        "        inf = 'pegaprox_' + svc + '.inf'\n"
+        "        label = inf + '_' + arch + '_0000000000000000'\n"
+        "        config = svc + '_conf'\n"
+        "        inf_files = navigate(ddb, ['DriverInfFiles', inf])\n"
+        "        set_multi_sz(inf_files, '', [label])\n"
+        "        set_sz(inf_files, 'Active', label)\n"
+        "        set_multi_sz(inf_files, 'Configurations', [config])\n"
+        "        package = navigate(ddb, ['DriverPackages', label])\n"
+        # Windows-Kernel-Pnp on Windows 10 and Server 2016 refuses a package without this.
+        "        set_binary(package, 'Version',\n"
+        "                   b'\\x00\\xff\\x09\\x00\\x00\\x00\\x00\\x00'\n"
+        "                   + GUID_BYTES + bytes(24))\n"
+        "        configuration = navigate(package, ['Configurations', config])\n"
+        "        set_dword(configuration, 'ConfigFlags', 0)\n"
+        "        set_sz(configuration, 'Service', svc)\n"
+        "        for pci_id in pci_ids:\n"
+        "            set_binary(navigate(ddb, ['DeviceIds', 'PCI', pci_id]), inf,\n"
+        "                       b'\\x01\\xff\\x00\\x00')\n"
+        "            set_sz(navigate(package, ['Descriptors', 'PCI', pci_id]),\n"
+        "                   'Configuration', config)\n"
+        "        print('HIVEX DriverDatabase ' + svc + ': ' + ', '.join(pci_ids))\n"
         "h.commit(None)\n"
         "print('hivex commit OK')\n"
         "PYEOF\n"
@@ -4124,6 +4321,74 @@ def _inject_virtio_drivers(pve_mgr, task):
         # (migrate.log), no longer in C:\\PegaProx. Only the node helper writes there: every
         # user of the guest may make a folder in ProgramData (a junction to System32 included),
         # it checks the folder first and copies the packages in itself. MSI_STAGED comes from it.
+        # Fork patch #15 — the Hyper-V direction stages the fork's first boot: the installers
+        # in C:\\qemu and firstboot.ps1 (core/virtio_firstboot.py, ADR 0007), which waits for
+        # Windows Installer itself rather than for msiexec. Upstream's node helper below stays
+        # the VMware direction's, untouched; its script does not carry this block at all.
+        + ((
+        "PEGADIR=\"$WIN_MNT/$WDIR/../qemu\"\n"
+        "mkdir -p \"$PEGADIR\"\n"
+        "MSI_OK=0\n"
+        "for cand in virtio-win-gt-x64.msi virtio-win-gt-x86.msi; do "
+        "  if [ -f \"$ISO_MNT/$cand\" ]; then "
+        "    cp -f \"$ISO_MNT/$cand\" \"$PEGADIR/$cand\"; "
+        "    echo \"MSI_STAGED $cand\"; "
+        "    MSI_OK=1; "
+        "    break; "
+        "  fi; "
+        "done\n"
+        "[ \"$MSI_OK\" -eq 1 ] || echo 'MSI_MISSING (skipping bulk install)'\n"
+        "if [ -f \"$ISO_MNT/guest-agent/qemu-ga-x86_64.msi\" ]; then "
+        "  cp -f \"$ISO_MNT/guest-agent/qemu-ga-x86_64.msi\" \"$PEGADIR/qemu-ga-x86_64.msi\"; "
+        "  echo 'MSI_STAGED qemu-ga-x86_64.msi'; "
+        "else echo 'GUEST_AGENT_MSI_MISSING (skipping the guest agent)'; fi\n"
+        "if [ \"$MSI_OK\" -eq 1 ]; then " + _first_boot_script_staging('PEGADIR') + "fi\n"
+        # Register the one-shot service in the SYSTEM hive. It runs as LocalSystem at
+        # next boot and only launches firstboot.ps1, which installs, arms the boot
+        # drivers and deletes the service.
+        "SYSTEM_HIVE=\"$WIN_MNT/$WDIR/System32/config/SYSTEM\"\n"
+        "python3 - \"$SYSTEM_HIVE\" \"$MSI_OK\" \"$PEGADIR\" << 'PYSV' || { echo 'SVC_FAILED (non-fatal)'; }\n"
+        "import os, sys, hivex\n"
+        "from hivex.hive_types import REG_DWORD, REG_SZ, REG_EXPAND_SZ\n"
+        "h = hivex.Hivex(sys.argv[1], write=True)\n"
+        "msi_ok = int(sys.argv[2])\n"
+        "if msi_ok == 0:\n"
+        "    print('skipping service — no MSI'); sys.exit(0)\n"
+        "if not os.path.isfile(os.path.join(sys.argv[3], '" + FIRST_BOOT_SCRIPT_NAME + "')):\n"
+        "    print('skipping service — no first-boot script'); sys.exit(0)\n"
+        "def fc(p, n): return h.node_get_child(p, n)\n"
+        "def navigate(parent, parts):\n"
+        "    n = parent\n"
+        "    for p in parts:\n"
+        "        ch = h.node_get_child(n, p)\n"
+        "        if ch is None: ch = h.node_add_child(n, p)\n"
+        "        n = ch\n"
+        "    return n\n"
+        "def set_dword(node, k, v):\n"
+        "    h.node_set_value(node, {'key': k, 't': REG_DWORD, 'value': v.to_bytes(4, 'little')})\n"
+        "def set_sz(node, k, v):\n"
+        "    h.node_set_value(node, {'key': k, 't': REG_SZ, 'value': (v + chr(0)).encode('utf-16-le')})\n"
+        "def set_exp(node, k, v):\n"
+        "    h.node_set_value(node, {'key': k, 't': REG_EXPAND_SZ, 'value': (v + chr(0)).encode('utf-16-le')})\n"
+        "cmdline = " + repr(FIRST_BOOT_SERVICE_COMMAND) + "\n"
+        # The set that will be active is not knowable here, so every set that exists gets
+        # the entry.
+        "for cs in [c for c in h.node_children(h.root())\n"
+        "           if h.node_name(c).lower().startswith('controlset')\n"
+        "           and h.node_name(c)[len('controlset'):].isdigit()]:\n"
+        "    services = fc(cs, 'Services')\n"
+        "    if services is None: continue\n"
+        "    svc = navigate(services, [" + repr(FIRST_BOOT_SERVICE) + "])\n"
+        "    set_sz(svc, 'DisplayName', 'PegaProx First-Boot Driver Install')\n"
+        "    set_dword(svc, 'Type', 0x10)\n"
+        "    set_dword(svc, 'Start', 2)\n"
+        "    set_dword(svc, 'ErrorControl', 0)\n"
+        "    set_exp(svc, 'ImagePath', cmdline)\n"
+        "    set_sz(svc, 'ObjectName', 'LocalSystem')\n"
+        "h.commit(None)\n"
+        "print('SVC_REGISTERED')\n"
+        "PYSV\n"
+        ) if fork_first_boot else (
         "MSI_SRC=''; AGENT_SRC=''\n"
         # Pick the right MSI by host arch — almost always x64 these days
         "for cand in virtio-win-gt-x64.msi virtio-win-gt-x86.msi; do "
@@ -4143,13 +4408,14 @@ def _inject_virtio_drivers(pve_mgr, task):
         "--firstboot \"$FB64\" --nics \"$NICS\" --driver-msi \"$MSI_SRC\" --agent-msi \"$AGENT_SRC\" "
         "--uninstall-tools \"$UNINSTALL_TOOLS\" || echo 'WINPREP_FAILED the node helper ended with an error'; "
         "else echo 'WINPREP_FAILED the node helper was not written'; fi\n"
+        )) +
         "echo 'INJECTION_OK'\n"
     )
 
     # MK Dec 2026 - the helper and the first boot file are on the node already: every way out
     # from here takes them along, the one where the main script could not be written as well
     _wp_rm = ' '.join(shlex.quote(f) for f in (wp_helper, wp_fb64) if f)
-    sf = _write_node_script(pve_mgr, node, script, f"virtio-inject-{task.proxmox_vmid}")
+    sf = _write_node_script(pve_mgr, node, script, f"virtio-inject-{task.proxmox_vmid}", **_via)
     if not sf:
         _drop_node_files(pve_mgr, node, _wp_rm)
         task.log("[VirtIO] ✗ the injection script could not be written on the node")
@@ -4182,11 +4448,11 @@ def _inject_virtio_drivers(pve_mgr, task):
 
     env_prefix = f"VIRTIO_SUBDIR={shlex.quote(subdir_hint)} " if subdir_hint else ""
     try:
-        rc, out, _ = _pve_node_exec(pve_mgr, node,
+        rc, out, _ = run_on_node(pve_mgr, node,
             f"{env_prefix}bash {sf} 2>&1; rc=$?; rm -f {sf} {_wp_rm}; exit $rc",
             timeout=300)
     except Exception:
-        _drop_node_files(pve_mgr, node, f'{sf} {_wp_rm}'.strip())
+        _drop_node_files(pve_mgr, node, f'{sf} {_wp_rm}'.strip(), **_via)
         raise
     out_str = str(out or '')
     # MK Nov 2026 - what the first boot gets (v2p_twostage asks before its SATA boot)
@@ -4197,14 +4463,19 @@ def _inject_virtio_drivers(pve_mgr, task):
         'first_boot': False,
     }
     if task._virtio_staged['drivers']:
-        task._virtio_staged['first_boot'] = v2p_winprep.parse_result(task, out_str)
+        # Fork patch #15 - the fork's first boot reports SVC_REGISTERED, upstream's helper its own lines
+        task._virtio_staged['first_boot'] = ('SVC_REGISTERED' in out_str if fork_first_boot
+                                             else v2p_winprep.parse_result(task, out_str))
     # Surface the interesting lines — keep the log compact.
     # Most markers are once-per-run; COPIED/SKIP/COPY_FAILED are per-driver
     # so we log all of them (otherwise we'd hide which drivers actually staged).
     # JB Nov 2026 (#1247) - MSI_STAGED comes once per package, and every marker starts
     # its line: as a substring, MSI_MISSING also took the guest agent's line.
-    _multi = ('COPIED ', 'SKIP ', 'COPY_FAILED ', 'MSI_STAGED ')
-    for marker in ['WIN_PART=', 'WDIR=', 'VER_NAME=', 'VER_BUILD=', 'SUBDIR_PRIMARY=', 'SUBDIR_FALLBACKS=', 'SUBDIR=', 'COPIED ', 'SKIP ', 'COPY_FAILED ', 'MSI_STAGED ', 'MSI_MISSING', 'GUEST_AGENT_MSI_MISSING', 'INJECTION_OK']:
+    _multi = ('COPIED ', 'SKIP ', 'COPY_FAILED ', 'MSI_STAGED ', 'BOOT_SIGNATURE_MISSING ')
+    # Fork issue #15 — NO_NTFS_FOUND is followed by the partition listing, which pushes it
+    # out of the 400-character tail logged on failure; a Linux guest then read as a
+    # failed injection instead of as a disk without Windows.
+    for marker in ['NO_NTFS_FOUND', 'WIN_PART=', 'WINDOWS_PARTITION_NOT_IDENTIFIED', 'WDIR=', 'VER_NAME=', 'VER_BUILD=', 'SUBDIR_PRIMARY=', 'SUBDIR_FALLBACKS=', 'SUBDIR=', 'COPIED ', 'SKIP ', 'COPY_FAILED ', 'MSI_STAGED ', 'MSI_MISSING', 'FIRSTBOOT_STAGED ', 'FIRSTBOOT_FAILED ', 'GUEST_AGENT_MSI_MISSING', 'SVC_REGISTERED', 'SVC_FAILED', 'BOOT_SIGNATURE_MISSING ', 'HIVEX have_', 'INJECTION_OK']:
         for line in out_str.splitlines():
             if line.strip().startswith(marker):
                 task.log(f"[VirtIO] {line.strip()}")
@@ -4223,6 +4494,63 @@ def _inject_virtio_drivers(pve_mgr, task):
                                   "or a power off): it was repaired with ntfsfix, and Windows checks it "
                                   "at the first boot")
             break
+
+    if 'GUEST_WAS_HIBERNATED' in out_str:
+        task.log('[VirtIO] The guest was hibernated or had shut down with Fast Startup. '
+                 'Its saved session has been discarded, so it will boot cold on the target '
+                 '— which is the only way it can come up on hardware it was not saved on. '
+                 'Anything that was open in that session is gone.')
+
+    # Fork issue #15 — the guard above stopped before a single file was copied, because
+    # this guest's Windows version may not be given the release that was chosen. Nothing
+    # was changed on the volume; the remedy is a different ISO, and the line says which.
+    for line in out_str.splitlines():
+        if 'REFUSED_DRIVER_RELEASE=' in line:
+            task.log('[VirtIO] ✗ ' + line.split('REFUSED_DRIVER_RELEASE=', 1)[1].strip())
+            task.log('[VirtIO]   No drivers were written; the VM stays on the hardware it '
+                     'was imported on and boots.')
+            return False
+
+    #: The caller needs to tell this apart from any other failure: the files are staged and
+    #: correct, and the remedy is a different driver release rather than a retry.
+    unsignable = sorted({line.strip().split()[-1] for line in out_str.splitlines()
+                         if line.strip().startswith('BOOT_SIGNATURE_MISSING ')})
+    if unsignable and 'vioscsi' in unsignable:
+        # Registering it anyway would produce a VM that stops at 0xc0000428 before the
+        # kernel starts. Reporting failure here leaves the guest on the controller it
+        # arrived on, which boots, with the drivers staged for a proper install.
+        named = ' and '.join(unsignable) if len(unsignable) < 3 else (
+            ', '.join(unsignable[:-1]) + ' and ' + unsignable[-1])
+        verb = 'carries' if len(unsignable) == 1 else 'carry'
+        task.log(f"[VirtIO] ✗ {named} {verb} no signature the Windows loader accepts for a "
+                 f"boot driver, so {'it was' if len(unsignable) == 1 else 'they were'} not "
+                 f"registered as one.")
+        task.log("[VirtIO]   This affects the driver variants for Windows versions that are "
+                 "out of support: virtio-win stopped having them signed through Microsoft "
+                 "after release 0.1.208.")
+        task.log("[VirtIO]   Point virtio_iso_path at a release that still carries a "
+                 "cross-signed driver for this guest — for Windows Server 2012 R2 that is "
+                 "virtio-win 0.1.189 — or leave the VM on its compatible controller and "
+                 "install the drivers from inside the guest.")
+        return _virtio_not_injected(task, f"{named} {verb} no signature the Windows loader "
+                                          "accepts for a boot driver")
+
+    #: Neither storage driver registered is not a success, whatever else was copied. The
+    #: run above counts every driver it staged, so a pass that found only the network card
+    #: in the chosen subdirectory would otherwise report a tick and hand over a VM with no
+    #: way to reach its disk.
+    if 'HIVEX have_viostor=False have_vioscsi=False' in out_str:
+        task.log("[VirtIO] ✗ Neither storage driver was registered, so the VM has no way to "
+                 "reach its disk on VirtIO hardware. The driver ISO has no usable variant "
+                 "for this guest's Windows version.")
+        return _virtio_not_injected(task, "neither storage driver could be registered")
+
+    if clear_hibernation_only:
+        if rc == 0 and 'HIBERNATION_CLEARED' in out_str:
+            task.log('[VirtIO] ✓ Windows volume prepared; no drivers were installed.')
+            return True
+        task.log(f"[VirtIO] ✗ Could not prepare the Windows volume: rc={rc} {out_str[-300:]}")
+        return False
 
     if rc == 0 and 'INJECTION_OK' in out_str:
         task.log("[VirtIO] ✓ Drivers staged + registry merged.")
@@ -4247,6 +4575,19 @@ def _inject_virtio_drivers(pve_mgr, task):
         # so the boot disk can move once a boot bound vioscsi to a device (#1248).
         # If we ever want to re-enable: gate behind explicit task.config opt-in
         # AND verify the OS isn't Win11/Server2025-class.
+        #
+        # Fork patch #15 — that cause is now known, and it was not the boot path. A guest
+        # registered only in the CriticalDeviceDatabase cannot bind its controller at all
+        # on Windows 8 and newer, which is what produced the stop described above; the
+        # DriverDatabase entries written further up are what was missing, and with them
+        # Server 2016, 2022 and 2025 reach a login screen on virtio-scsi-single.
+        #
+        # The switch stays off all the same, and deliberately. Re-enabling it decides for
+        # an operator what their VM's hardware is, on the strength of a check this function
+        # cannot make from outside the guest, and the direction that wants it asks for it
+        # explicitly instead: the Hyper-V migration builds the VM on VirtIO up front when
+        # the wizard's box is ticked. Changing the VMware direction's behaviour belongs to
+        # whoever owns that direction.
         # MK Nov 2026 - what the auto switch could not do, the two-stage boot does: one boot on
         # SATA with a VirtIO SCSI device present, then the boot disk moves (core/v2p_twostage.py)
         _ts = getattr(task, '_two_stage', None) or {}
