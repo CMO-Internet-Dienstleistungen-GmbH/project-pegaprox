@@ -15310,14 +15310,28 @@
         // Every caller gets its own clone(): a Response body can be read once, so
         // handing the same object to two callers would fail the second .json(). The
         // stored response is never read itself, only cloned from.
-        const _inflightGets = new Map();   // url -> Promise<Response>
+        //
+        // Only a request that went out less than two seconds ago is joined. Its answer is
+        // the state the server read when it handled it; a caller that asks once a request
+        // has hung for a minute wants a newer one. Upstream re-reads the guest permissions
+        // when they are half a minute old and keeps only the newest answer - joined, that
+        // read got the old answer back. The duplicates this exists for start within one
+        // render burst, milliseconds apart.
+        const DEDUPE_MAX_AGE_MS = 2000;
+        const _inflightGets = new Map();   // url -> { promise: Promise<Response>, startedAt }
 
         function _dedupeGet(url, doFetch) {
             const running = _inflightGets.get(url);
-            if (running) return running.then(res => res.clone());
-            const p = doFetch().finally(() => { _inflightGets.delete(url); });
-            _inflightGets.set(url, p);
-            return p.then(res => res.clone());
+            if (running && Date.now() - running.startedAt < DEDUPE_MAX_AGE_MS) {
+                return running.promise.then(res => res.clone());
+            }
+            const entry = { promise: null, startedAt: Date.now() };
+            // an older request that ends after a newer one started must not drop the newer one
+            entry.promise = doFetch().finally(() => {
+                if (_inflightGets.get(url) === entry) _inflightGets.delete(url);
+            });
+            _inflightGets.set(url, entry);
+            return entry.promise.then(res => res.clone());
         }
 
         function PegaProxDashboard() {
