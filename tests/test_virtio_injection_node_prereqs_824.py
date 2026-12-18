@@ -46,6 +46,12 @@ def _injection_node_script():
                            for v in n.values)
         if isinstance(n, ast.BinOp):
             return flatten(n.left) + flatten(n.right)
+        # Fork patch #15 builds the first-boot block per direction: Hyper-V stages its own
+        # firstboot.ps1, VMware hands the packages to upstream's node helper. This script is
+        # the one a call without node_exec builds, so it takes the VMware branch.
+        if (isinstance(n, ast.IfExp) and isinstance(n.test, ast.Name)
+                and n.test.id == 'fork_first_boot'):
+            return flatten(n.orelse)
         return ''
 
     best = ''
