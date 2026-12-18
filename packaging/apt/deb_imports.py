@@ -67,6 +67,9 @@ OPTIONAL = {
     'hivex': 'core/v2p_winprep_node.py runs on the Proxmox VE node of an ESXi Windows '
              'migration and edits the guest registry there; the package check installs '
              'python3-hivex on that node. The PegaProx host only sends the file.',
+    'pypsrp': 'Hyper-V as a migration source (fork #15). core/hyperv_client.py raises a '
+              'classified "pypsrp is not installed" when the import fails, and nothing '
+              'else in PegaProx imports it.',
 }
 
 # NS Nov 2026 - the module the smoke test imports for an OPTIONAL entry where the name says
