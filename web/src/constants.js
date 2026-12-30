@@ -19,6 +19,11 @@
         // the value typed at add time and is not unique across clusters.
         const clusterLabel = (c) => (c && (c.display_name || c.name || c.id)) || '';
 
+        // CMO fork: no popup after login, neither for a new release nor asking for a
+        // donation -- the organisation running this build already contributes. A new
+        // release still shows under Settings > Updates; the footer's Donate link stays.
+        const CMO_LOGIN_POPUPS = false;
+
         // LW Nov 2026 (#1228) - a drag that starts in a dialog (selecting what was typed in a
         // field) and ends on its backdrop makes the browser click the nearest element holding
         // both ends, the backdrop, and the backdrops close their dialogs on click, with all
