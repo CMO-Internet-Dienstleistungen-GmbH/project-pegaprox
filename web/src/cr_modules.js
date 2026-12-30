@@ -1112,6 +1112,7 @@
                 { key: 'node', label: t('node'), width: 110, text: s => s.node || '', render: s => <CrMdNode cid={cid} name={s.node} nav={nav} /> },
                 { key: 'name', label: t('crSnapName'), width: 180, mono: true, text: s => s.snapshot_name || '',
                   render: s => <span data-cr-snap-name="">{s.snapshot_name || <CrNcMissing />}</span> },
+                ...snapshotMetaColumns(t), // fork patch #39: author + description (snapshot_meta.js)
                 { key: 'created', label: t('crSnapCreated'), width: 168, sortValue: s => (crMdNum(s.snapshot_ts) ? s.snapshot_ts : null),
                   text: s => (crMdNum(s.snapshot_ts) ? crFmtDate(s.snapshot_ts) : s.snapshot_date || ''),
                   render: s => (crMdNum(s.snapshot_ts) ? crFmtDate(s.snapshot_ts) : s.snapshot_date || <CrNcMissing />) },

@@ -385,7 +385,7 @@
                     <img
                         src={user.avatar_url}
                         alt={`${user?.display_name || user?.username || 'User'} avatar`}
-                        className={`${classes} object-cover border border-proxmox-border/60`}
+                        className={`${classes} object-cover border border-proxmox-border`}
                     />
                 );
             }
@@ -1372,29 +1372,36 @@
         // LW Dec 2026 - sticky: no timer, it goes with its close button only
         function Toast({ message, type = 'success', onClose, sticky = false }) {
             const { t } = useTranslation();
+            // An error waits for a person. Three seconds is long enough to notice that
+            // something went wrong and far too short to read why — and why is the only
+            // part worth showing. Everything else still clears itself.
             useEffect(() => {
                 if (sticky) return undefined;
-                const timer = setTimeout(onClose, 3000);  // 3000ms = 3s
+                if (type === 'error') return;
+                const timer = setTimeout(onClose, 5000);
                 return() => clearTimeout(timer);
-            }, [onClose, sticky]);
+            }, [onClose, sticky, type]);
 
             // NS: ternary hell but it works lol
             return(
                 <div role={sticky ? 'alert' : undefined} data-toast-sticky={sticky ? '' : undefined} style={sticky ? { maxWidth: 480 } : undefined}
-                    className={`toast-enter flex items-center gap-3 px-4 py-3 rounded-lg border ${
+                    className={`toast-enter flex items-start gap-3 px-4 py-3 rounded-lg border max-w-md ${
                     type === 'success' 
                         ? 'bg-green-500/10 border-green-500/30 text-green-400' 
                         : type === 'error'
                         ? 'bg-red-500/10 border-red-500/30 text-red-400'
                         : 'bg-proxmox-orange/10 border-proxmox-orange/30 text-proxmox-orange'
                 }`}>
-                    {type === 'success' ? <Icons.Check /> : type === 'error' ? <Icons.X /> : <Icons.Activity />}
-                    <span className="text-sm font-medium">{message}</span>
-                    {sticky && (
-                        <button type="button" onClick={onClose} className="shrink-0 opacity-70 hover:opacity-100" aria-label={t('close')} data-toast-close="">
-                            <Icons.X />
-                        </button>
-                    )}
+                    <span className="shrink-0 mt-0.5">
+                        {type === 'success' ? <Icons.Check /> : type === 'error' ? <Icons.X /> : <Icons.Activity />}
+                    </span>
+                    {/* Wrapped rather than truncated: a reason that is cut off is a reason
+                        nobody can act on, and these run to a sentence. */}
+                    <span className="text-sm font-medium min-w-0 block break-all">{message}</span>
+                    {/* every toast can be closed: an error has no timer and waits for this */}
+                    <button type="button" onClick={onClose} className="shrink-0 ml-1 opacity-60 hover:opacity-100 leading-none" aria-label={t('close')} data-toast-close="">
+                        <Icons.X />
+                    </button>
                 </div>
             );
         }
@@ -2759,7 +2766,7 @@
 
         // NS May 2026 — single-number cluster health pill. Polls /health every 60s.
         // Hover for factor breakdown, click for full modal.
-        function ClusterHealthBadge({ clusterId, authFetch, apiUrl }) {
+        function ClusterHealthBadge({ clusterId, authFetch, apiUrl, health }) {
             const { user } = useAuth();
             const who = user?.username || '';
             const [data, setData] = React.useState(null);
@@ -2777,9 +2784,37 @@
                 finally { setLoading(false); }
             }, [clusterId, authFetch, apiUrl, who]);
 
+            // `health` arrives over SSE, computed once per cluster for everyone
+            // watching it. Feeding it into the same state the poll writes keeps the
+            // whole render path below unchanged — the badge does not care which of
+            // the two produced the number.
             React.useEffect(() => {
+                if (health) setData(health);
+            }, [health]);
+
+            // How long a pushed rollup counts as current. Three broadcast intervals:
+            // long enough that a single missed round is not treated as a failure,
+            // short enough that a stream which stops feeding us is noticed quickly.
+            const PUSH_FRESH_MS = 180000;
+            const lastPushRef = React.useRef(0);
+            if (health && health._receivedAt && health._receivedAt > lastPushRef.current) {
+                lastPushRef.current = health._receivedAt;
+            }
+
+            React.useEffect(() => {
+                // The first read still goes over REST: without it the badge stays
+                // empty until the next broadcast, which can be a whole interval away.
                 fetchHealth();
-                const id = setInterval(fetchHealth, 60000);
+                // The timer keeps its old one-minute cadence and SKIPS the request
+                // while pushed data is fresh, rather than running on a slow cadence.
+                // The difference matters after a server restart: the rollup cache is
+                // empty, the broadcaster only refreshes clusters already in it, and
+                // nothing would refill it until the next poll. Skipping means that
+                // poll is at most a minute away instead of ten.
+                const id = setInterval(() => {
+                    if (Date.now() - lastPushRef.current < PUSH_FRESH_MS) return;
+                    fetchHealth();
+                }, 60000);
                 return () => clearInterval(id);
             }, [fetchHealth]);
 
