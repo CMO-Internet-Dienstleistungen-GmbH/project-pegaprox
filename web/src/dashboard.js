@@ -15299,6 +15299,41 @@
             );
         }
 
+        // Joins an identical GET that is already on the wire instead of putting a
+        // second one there. The capture behind this change had 40% of all API calls
+        // starting while the same URL was still in flight.
+        //
+        // Deliberately narrow - only plain GETs with no timeout, signal or body. A
+        // shared request must not be abortable by one of its callers, and a caller
+        // that passed opts.timeout expects its own abort to apply to its own request.
+        //
+        // Every caller gets its own clone(): a Response body can be read once, so
+        // handing the same object to two callers would fail the second .json(). The
+        // stored response is never read itself, only cloned from.
+        //
+        // Only a request that went out less than two seconds ago is joined. Its answer is
+        // the state the server read when it handled it; a caller that asks once a request
+        // has hung for a minute wants a newer one. Upstream re-reads the guest permissions
+        // when they are half a minute old and keeps only the newest answer - joined, that
+        // read got the old answer back. The duplicates this exists for start within one
+        // render burst, milliseconds apart.
+        const DEDUPE_MAX_AGE_MS = 2000;
+        const _inflightGets = new Map();   // url -> { promise: Promise<Response>, startedAt }
+
+        function _dedupeGet(url, doFetch) {
+            const running = _inflightGets.get(url);
+            if (running && Date.now() - running.startedAt < DEDUPE_MAX_AGE_MS) {
+                return running.promise.then(res => res.clone());
+            }
+            const entry = { promise: null, startedAt: Date.now() };
+            // an older request that ends after a newer one started must not drop the newer one
+            entry.promise = doFetch().finally(() => {
+                if (_inflightGets.get(url) === entry) _inflightGets.delete(url);
+            });
+            _inflightGets.set(url, entry);
+            return entry.promise.then(res => res.clone());
+        }
+
         function PegaProxDashboard() {
             const { t, language } = useTranslation();
             const { user, sessionId, logout, getAuthHeaders, isAdmin, passwordExpiry, updatePreferences, ha, haReadOnly, haStandby, haConsolesElsewhere, haServing, refreshHa } = useAuth();
@@ -16203,12 +16238,17 @@
                     timer = setTimeout(() => ctrl.abort(), timeout);
                 }
                 try {
-                    const res = await fetch(url, {
+                    const init = {
                         ...rest,
                         credentials: 'include',
                         signal: ctrl ? ctrl.signal : rest.signal,
                         headers: { ...rest.headers, ...getAuthHeaders() }
-                    });
+                    };
+                    const dedupable = !timeout && !rest.signal && !rest.body &&
+                        (!rest.method || String(rest.method).toUpperCase() === 'GET');
+                    const res = dedupable
+                        ? await _dedupeGet(url, () => fetch(url, init))
+                        : await fetch(url, init);
                     // #144: detect session loss early — don't auto-logout on auth/check or SSE
                     if (res.status === 401 && !url.includes('/auth/') && !url.includes('/sse')) {
                         // LW Oct 2026 (#1142) - only a 401 with one of PegaProx's own codes means the
