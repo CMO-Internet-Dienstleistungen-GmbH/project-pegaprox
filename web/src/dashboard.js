@@ -16389,10 +16389,12 @@
                 // gets its own full lifetime, so a retry that fails the same way still shows.
                 setToasts(prev => [...prev.filter(x => x.message !== message || x.type !== type), { id, message, type, sticky }]);
                 if (sticky) return;
-                // auto remove after 5 seconds
+                // An error stays until it is dismissed (a day, in practice): it is the one kind
+                // somebody has to read and usually act on, and five seconds is not enough for a
+                // sentence that names a host, a volume and a reason.
                 setTimeout(() => {
                     setToasts(prev => prev.filter(t => t.id !== id));
-                }, 5000);
+                }, type === 'error' ? 86400000 : 5000);
             };
 
             const removeToast = (id) => {
