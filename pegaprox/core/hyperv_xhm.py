@@ -1854,6 +1854,36 @@ def _guest_might_be_windows(detail) -> bool:
                 or (detail or {}).get('generation') == 2)
 
 
+_DISK_KEY = re.compile(r'(?:scsi|sata|virtio|ide)\d+')
+
+
+def _boot_volume(target, node, vmid, log):
+    """The volume the VM boots from, as Proxmox holds it now, or None when nothing says so.
+
+    Read rather than composed: `vm-<vmid>-disk-0` can be the TPM state or another disk, and
+    the injection writes to whatever it is given. An import and a retry both end up here,
+    and the disk may sit on either controller. A config that cannot be read is no reason to
+    call the disk's state unknown: nothing has been written yet, so it is logged and None.
+    """
+    try:
+        response = target._api_get(
+            f'https://{target.host}:{target.api_port}'
+            f'/api2/json/nodes/{node}/qemu/{int(vmid)}/config')
+        config = (response.json().get('data') or {}) if response.status_code == 200 else None
+    except Exception as exc:                                   # noqa: BLE001
+        log(f'Could not read VM {vmid} for its boot disk: {exc}')
+        return None
+    if config is None:
+        log(f'Could not read VM {vmid} for its boot disk: HTTP {response.status_code}')
+        return None
+    order = re.search(r'order=([^,\s]+)', str(config.get('boot') or ''))
+    for key in (order.group(1).split(';') if order else []):
+        drive = str(config.get(key) or '')
+        if _DISK_KEY.fullmatch(key) and drive and 'media=cdrom' not in drive:
+            return drive.split(',')[0]
+    return None
+
+
 def _clear_hibernation(task, target, new_vmid):
     """Drop a Fast Startup hibernation file from the imported disk, and say so.
 
@@ -1878,6 +1908,9 @@ def _clear_hibernation(task, target, new_vmid):
             self.target_storage = inner.target_storage
             self.config = inner.config or {}
             self._inner = inner
+
+        def boot_volume(self):
+            return _boot_volume(target, self.target_node, self.proxmox_vmid, self.log)
 
         def log(self, message):
             self._inner.log(str(message))
@@ -2189,8 +2222,9 @@ class _InjectionView:
     """What v2p's injection reads, filled from a Hyper-V migration."""
     install_virtio_drivers = True
 
-    def __init__(self, inner, vmid):
+    def __init__(self, inner, vmid, target=None):
         self.proxmox_vmid = vmid
+        self._target = target
         self.target_node = inner.target_node
         self.target_storage = inner.target_storage
         self.config = inner.config or {}
@@ -2212,6 +2246,10 @@ class _InjectionView:
         #: The partition the injection mounted, for the message that has to name it.
         self.windows_partition = ''
         self._inner = inner
+
+    def boot_volume(self):
+        """The disk the shared injection opens; it asks its task since upstream 1.4.1."""
+        return _boot_volume(self._target, self.target_node, self.proxmox_vmid, self.log)
 
     def log(self, message):
         text = str(message)
@@ -2240,7 +2278,7 @@ def _run_offline_injection(task, target, vmid):
     """
     from pegaprox.core import v2p
 
-    view = _InjectionView(task, vmid)
+    view = _InjectionView(task, vmid, target)
     # The injection prints nothing until its script has ended, which on a slow disk is
     # minutes of a log that looks stuck in the attaching phase.
     task.log('Injecting the VirtIO drivers into the guest disk. This runs on the node and '

@@ -3852,12 +3852,12 @@ def _inject_virtio_drivers(pve_mgr, task, node_exec=None, clear_hibernation_only
         task.log("[VirtIO] ✗ Could not resolve boot disk path")
         return _virtio_not_injected(task, "the path of the boot disk could not be resolved")
     # Detect storage type so the script knows which exposure path to take
-    storage_type = _pve_storage_type(pve_mgr, node, vol_id.split(':', 1)[0])
+    storage_type = _pve_storage_type(pve_mgr, node, vol_id.split(':', 1)[0], **_via)
     task.log(f"[VirtIO] Target storage type: {storage_type or 'unknown'} ({vol_path})")
     rbd_map = ''
     if storage_type == 'rbd':
         krbd_opts = {} if vol_path.startswith('rbd:') else \
-            _ceph_storage_opts(pve_mgr, node, task.target_storage)
+            _ceph_storage_opts(pve_mgr, node, task.target_storage, **_via)
         rbd_map = ' '.join(shlex.quote(a) for a in _rbd_map_args(vol_path, krbd_opts))
         # the rbd CLI, installed by the script itself until #1252; the script only says so now
         _ensure_node_packages(pve_mgr, task, 'rbd', prefix='[VirtIO] ', **_via)
@@ -6231,7 +6231,7 @@ def _ceph_mon(host):
     return f"[{host}]" if host.count(':') > 1 and not host.startswith('[') else host
 
 
-def _ceph_storage_opts(pve_mgr, node, storage):
+def _ceph_storage_opts(pve_mgr, node, storage, node_exec=None):
     """conf, monitors, client and keyring of an RBD storage, picked as PVE's
     ceph_connect_option picks them. Only a krbd map needs this, its /dev path has none of
     them. {} when the storage config cannot be read; the map then relies on the node's
@@ -6239,7 +6239,8 @@ def _ceph_storage_opts(pve_mgr, node, storage):
     sid = str(storage or '')
     keyring = f"{_CEPH_PRIV_DIR}/{sid}.keyring"
     conf = f"{_CEPH_PRIV_DIR}/{sid}.conf"
-    _rc, out, _ = _pve_node_exec(pve_mgr, node,
+    # Fork patch #15 - node_exec: the Hyper-V direction reaches the node with its own login
+    _rc, out, _ = (node_exec or _pve_node_exec)(pve_mgr, node,
         f"pvesh get /storage/{shlex.quote(sid)} --output-format json 2>/dev/null; echo; "
         f"for f in {shlex.quote(keyring)} {shlex.quote(conf)}; do "
         f"[ -e \"$f\" ] && echo \"HAVE $f\"; done", timeout=20)
@@ -6332,7 +6333,7 @@ def _unmap_v2p_rbd_devices(pve_mgr, node, task):
     task._mapped_rbd_devs = []
 
 
-def _pve_storage_type(pve_mgr, node, storage):
+def _pve_storage_type(pve_mgr, node, storage, node_exec=None):
     """The type column of `pvesm status` for one storage (lvmthin, dir, zfspool, rbd, ...),
     '' when it cannot be read.
 
@@ -6340,7 +6341,8 @@ def _pve_storage_type(pve_mgr, node, storage):
     header on some nodes ("unsupported storage of vg ..."), so neither "the line after the
     header" nor "the second word" is the storage's type. The row is the one that names
     the storage in its first column."""
-    _rc, out, _ = _pve_node_exec(pve_mgr, node,
+    # Fork patch #15 - node_exec: the Hyper-V direction reaches the node with its own login
+    _rc, out, _ = (node_exec or _pve_node_exec)(pve_mgr, node,
         f"pvesm status --storage {shlex.quote(str(storage))} 2>/dev/null", timeout=10)
     for line in str(out or '').splitlines():
         parts = line.split()
