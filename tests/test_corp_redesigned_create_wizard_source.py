@@ -25,7 +25,9 @@ BANNER = '// LW Oct 2026 (#625) - the banners of a group that fails over automat
 # create_modals.js as the create fixes before the wizard left it, and since 1.6 without the classic
 # Corporate card of My Profile, which lives in the same file (the wizard is as it was), and with the
 # storage list of a node left meanwhile dropped (MK Dec 2026)
-CLASSIC_SHA256 = '523793b7d8356659f6ff50d95b7f5071da80e2c80afa6df7f74863c8a7ad256c'
+# Fork patch #15 adds Hyper-V to the Add Cluster dialog, which lives in the same file; the
+# wizard itself is as upstream has it. Upstream's hash for its own file: 523793b7d835...ad256c
+CLASSIC_SHA256 = '70c2b417bd5a082aae0112b70560820fb2e264b3162330e1128fadb34d94b7a1'
 
 
 def _read(*parts):
