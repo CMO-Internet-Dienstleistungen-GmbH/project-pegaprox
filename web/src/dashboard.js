@@ -15822,7 +15822,7 @@
             const _DAY_MS = 86400000;
             const sponsorKeyRef = useRef('');
             useEffect(() => {
-                if (!user || !isAdmin) return;
+                if (!user || !isAdmin || !CMO_LOGIN_POPUPS) return;
                 const key = `pegaprox_sponsor_v2:${user.username || user.id || 'anon'}`;
                 sponsorKeyRef.current = key;
                 try {
@@ -21937,7 +21937,7 @@
             
             // LW: Check for updates on login (admins only)
             useEffect(() => {
-                if (!isAdmin) return;
+                if (!isAdmin || !CMO_LOGIN_POPUPS) return;
                 
                 const checkForUpdate = async () => {
                     try {
